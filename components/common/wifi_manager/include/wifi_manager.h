@@ -33,6 +33,7 @@ typedef struct {
     bool sta_connected;
     bool ap_active;
     bool sta_configured;
+    bool enabled;
     const char *sta_ip;
     const char *ap_ip;
     const char *ap_ssid;
@@ -48,7 +49,10 @@ typedef struct {
 
 esp_err_t wifi_manager_init(void);
 esp_err_t wifi_manager_start(const wifi_manager_config_t *config);
+esp_err_t wifi_manager_set_enabled(bool enabled);
 esp_err_t wifi_manager_apply_sta_config(const wifi_manager_config_t *config);
+/* Connect STA while preserving the current AP/provisioning configuration. */
+esp_err_t wifi_manager_connect_sta(const char *ssid, const char *password);
 esp_err_t wifi_manager_validate_config(const wifi_manager_config_t *config);
 esp_err_t wifi_manager_wait_connected(uint32_t timeout_ms);
 esp_err_t wifi_manager_register_state_callback(wifi_manager_state_cb_t cb, void *user_ctx);

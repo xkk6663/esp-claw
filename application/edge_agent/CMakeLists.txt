@@ -1,10 +1,30 @@
 cmake_minimum_required(VERSION 3.16)
 
+# Reusable ESP-Claw components live at the repository root; the app project
+# lives two levels below it, so point the build at each component category.
+list(APPEND EXTRA_COMPONENT_DIRS
+    "${CMAKE_CURRENT_LIST_DIR}/../../components/claw_modules"
+    "${CMAKE_CURRENT_LIST_DIR}/../../components/claw_capabilities"
+    "${CMAKE_CURRENT_LIST_DIR}/../../components/common"
+    "${CMAKE_CURRENT_LIST_DIR}/../../components/lua_modules"
+)
+
+# Unused LCD drivers pulled in by the board component set; their 2.0.0 sources
+# still use the pre-IDF-6 RGB endian API. The Korvo-1 board does not use them.
+set(EXCLUDE_COMPONENTS
+    espressif__esp_lcd_gc9107
+    espressif__esp_lcd_gc9d01
+    lua_module_lcd
+)
+
 include("${CMAKE_SOURCE_DIR}/tools/cmake/esp_idf_patch.cmake")
 include("${CMAKE_SOURCE_DIR}/tools/cmake/flash_partition_defaults.cmake")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(edge_agent VERSION 0.1.0)
+
+include("${CMAKE_CURRENT_LIST_DIR}/../../tools/cmake/patch_legacy_lcd_drivers.cmake")
+edge_agent_patch_legacy_lcd_drivers("${CMAKE_CURRENT_LIST_DIR}/managed_components")
 
 set(EDGE_AGENT_FATFS_IMAGE_ROOT "${CMAKE_SOURCE_DIR}/fatfs_image")
 set(EDGE_AGENT_FATFS_SOURCE_ROOT "${EDGE_AGENT_FATFS_IMAGE_ROOT}/storage")
@@ -61,6 +81,12 @@ add_custom_target(edge_agent_prepare_system_fs_image ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${EDGE_AGENT_FATFS_SYSTEM_SOURCE_ROOT}"
             "${EDGE_AGENT_FATFS_SYSTEM_BUILD_ROOT}"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_LIST_DIR}/../../assets/emoji"
+            "${EDGE_AGENT_FATFS_SYSTEM_BUILD_ROOT}/emoji"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_LIST_DIR}/../../plugin_apps/wifi"
+            "${EDGE_AGENT_FATFS_SYSTEM_BUILD_ROOT}/apps/wifi"
     ${EDGE_AGENT_BOARD_FATFS_SYSTEM_COPY_COMMANDS}
     VERBATIM
 )

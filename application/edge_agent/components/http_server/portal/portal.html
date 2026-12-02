@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ESP-Claw Wi-Fi 配网</title>
+<style>
+:root{color-scheme:light;--bg:#f4f6f8;--card:#fff;--text:#17202a;--muted:#6b7785;--line:#e3e8ee;--accent:#0b7a6f;--accent-2:#0e9184;--danger:#c0392b}
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(180deg,#e8f3f1 0,#f4f6f8 220px);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--text);min-height:100vh}
+.page{max-width:560px;margin:0 auto;padding:24px 18px 48px}
+header{padding:12px 4px 22px}
+h1{font-size:24px;margin:0 0 6px;letter-spacing:.5px}
+header p{margin:0;color:var(--muted);font-size:14px;line-height:1.6}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:16px;box-shadow:0 8px 24px rgba(23,32,42,.05)}
+.card h2{font-size:16px;margin:0 0 12px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.badge{font-size:12px;font-weight:500;padding:4px 10px;border-radius:999px;background:#eef2f5;color:var(--muted)}
+.badge.ok{background:#e4f6f2;color:var(--accent)}
+.badge.err{background:#fdeceb;color:var(--danger)}
+.row{display:flex;justify-content:space-between;gap:16px;padding:8px 0;font-size:14px;border-bottom:1px dashed var(--line)}
+.row:last-child{border-bottom:0}
+.row span:first-child{color:var(--muted)}
+.row span:last-child{text-align:right;word-break:break-all}
+button{font:inherit;border:0;border-radius:10px;padding:10px 16px;cursor:pointer;background:var(--accent);color:#fff;font-weight:600;transition:.15s}
+button:hover{background:var(--accent-2)}
+button:disabled{opacity:.55;cursor:default}
+button.ghost{background:#fff;color:var(--accent);border:1px solid #bfe0da}
+button.ghost:hover{background:#f0fbf8}
+input{width:100%;font:inherit;padding:11px 13px;border:1px solid var(--line);border-radius:10px;background:#fbfcfd;color:var(--text);outline:none}
+input:focus{border-color:var(--accent);background:#fff;box-shadow:0 0 0 3px rgba(11,122,111,.12)}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 6px}
+.field{display:flex;gap:10px;align-items:stretch}
+.field input{flex:1}
+.list{margin-top:10px;max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:12px}
+.net{display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.net:last-child{border-bottom:0}
+.net:hover{background:#f7fbfa}
+.net .name{flex:1;font-size:14px;word-break:break-all}
+.net .meta{font-size:12px;color:var(--muted);white-space:nowrap}
+.lock{font-size:13px;color:var(--muted)}
+.notice{font-size:13px;line-height:1.6;color:var(--muted);margin-top:12px}
+.notice strong{color:var(--text)}
+.msg{font-size:13px;margin-top:12px;min-height:18px}
+.msg.ok{color:var(--accent)}
+.msg.err{color:var(--danger)}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid #cfe7e2;border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.foot{text-align:center;color:var(--muted);font-size:12px;margin-top:22px;line-height:1.8}
+hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>ESP-Claw 配网</h1>
+    <p>当前连接的是设备的临时热点。此页面只用于把设备接入你的 Wi-Fi，不提供密钥或其他设置。</p>
+  </header>
+
+  <section class="card">
+    <h2>设备状态 <span id="state-badge" class="badge">读取中</span></h2>
+    <div class="row"><span>热点</span><span id="ap-ssid">—</span></div>
+    <div class="row"><span>当前 Wi-Fi</span><span id="sta-ssid">—</span></div>
+    <div class="row"><span>设备地址</span><span id="sta-ip">—</span></div>
+  </section>
+
+  <section class="card">
+    <h2>附近的 Wi-Fi <button id="scan-btn" class="ghost" type="button">扫描</button></h2>
+    <div id="scan-state" class="notice">点击“扫描”查找网络。</div>
+    <div id="net-list" class="list" hidden></div>
+  </section>
+
+  <section class="card">
+    <h2>连接网络</h2>
+    <label for="ssid">Wi-Fi 名称（SSID）</label>
+    <input id="ssid" maxlength="31" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="选择上方网络或手动输入">
+    <label for="password">密码</label>
+    <input id="password" type="password" maxlength="63" autocomplete="new-password" placeholder="开放网络可留空">
+    <div class="field" style="margin-top:16px">
+      <button id="connect-btn" type="button" style="flex:1">保存并连接</button>
+    </div>
+    <div id="connect-msg" class="msg"></div>
+    <div class="notice">保存后会立即让设备连接该网络，连接成功后临时热点会自动关闭；之后请用路由器分配的局域网地址访问 HTTPS 中控台。</div>
+  </section>
+
+  <div class="page foot">
+    ESP-Claw · 仅 Wi-Fi 配置模式<br>
+    中控台与 API 密钥需在设备接入局域网后单独设置密码并管理。
+  </div>
+</div>
+<script>
+(function () {
+  var stateBadge = document.getElementById('state-badge');
+  var apSsid = document.getElementById('ap-ssid');
+  var staSsid = document.getElementById('sta-ssid');
+  var staIp = document.getElementById('sta-ip');
+  var scanBtn = document.getElementById('scan-btn');
+  var scanState = document.getElementById('scan-state');
+  var netList = document.getElementById('net-list');
+  var ssidInput = document.getElementById('ssid');
+  var passwordInput = document.getElementById('password');
+  var connectBtn = document.getElementById('connect-btn');
+  var connectMsg = document.getElementById('connect-msg');
+
+  function setMsg(text, kind) {
+    connectMsg.textContent = text || '';
+    connectMsg.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  function refreshStatus() {
+    fetch('/api/portal/status', { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        if (data.connected) {
+          stateBadge.textContent = '已连接';
+          stateBadge.className = 'badge ok';
+        } else if (data.configured) {
+          stateBadge.textContent = '连接中';
+          stateBadge.className = 'badge';
+        } else {
+          stateBadge.textContent = '待配置';
+          stateBadge.className = 'badge err';
+        }
+        apSsid.textContent = data.ap_ssid || '—';
+        staSsid.textContent = data.connected ? (data.target_ssid || '—') : (data.target_ssid || '未配置');
+        staIp.textContent = data.ip || '—';
+      })
+      .catch(function (err) {
+        stateBadge.textContent = '不可用';
+        stateBadge.className = 'badge err';
+      });
+  }
+
+  function scan() {
+    scanBtn.disabled = true;
+    scanState.innerHTML = '<span class="spin"></span>正在扫描…';
+    netList.hidden = true;
+    netList.innerHTML = '';
+    fetch('/api/portal/scan', { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) throw new Error(data.error || '扫描失败');
+        var nets = (data.networks || []).slice().sort(function (a, b) { return b.rssi - a.rssi; });
+        if (!nets.length) {
+          scanState.textContent = '没有发现网络，可手动输入 SSID。';
+          return;
+        }
+        scanState.textContent = '找到 ' + nets.length + ' 个网络，点击即可填入。';
+        netList.hidden = false;
+        nets.forEach(function (net) {
+          var item = document.createElement('div');
+          item.className = 'net';
+          var name = document.createElement('div');
+          name.className = 'name';
+          name.textContent = net.ssid || '(隐藏网络)';
+          var meta = document.createElement('div');
+          meta.className = 'meta';
+          meta.textContent = net.rssi + ' dBm';
+          var lock = document.createElement('div');
+          lock.className = 'lock';
+          lock.textContent = net.secure ? '加密' : '';
+          item.appendChild(name);
+          item.appendChild(meta);
+          item.appendChild(lock);
+          item.addEventListener('click', function () {
+            ssidInput.value = net.ssid || '';
+            passwordInput.focus();
+          });
+          netList.appendChild(item);
+        });
+      })
+      .catch(function (err) {
+        scanState.textContent = '扫描失败：' + err.message;
+      })
+      .then(function () { scanBtn.disabled = false; });
+  }
+
+  function connect() {
+    var ssid = ssidInput.value.trim();
+    var password = passwordInput.value;
+    if (!ssid) { setMsg('请填写 Wi-Fi 名称。', 'err'); return; }
+    connectBtn.disabled = true;
+    setMsg('正在保存并连接…');
+    fetch('/api/portal/connect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ssid: ssid, password: password })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (res) {
+        if (!res.data.ok) throw new Error(res.data.error || ('HTTP ' + res.status));
+        setMsg('已提交，设备正在连接。若热点关闭，说明已连上；之后请用局域网地址访问 HTTPS 中控台。', 'ok');
+        connectBtn.disabled = false;
+      })
+      .catch(function (err) {
+        setMsg('连接失败：' + err.message, 'err');
+        connectBtn.disabled = false;
+      });
+  }
+
+  scanBtn.addEventListener('click', scan);
+  connectBtn.addEventListener('click', connect);
+  passwordInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') connect(); });
+
+  refreshStatus();
+  setInterval(refreshStatus, 3000);
+})();
+</script>
+</body>
+</html>

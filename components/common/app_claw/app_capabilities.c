@@ -59,6 +59,9 @@
 #if CONFIG_APP_CLAW_CAP_SYSTEM
 #include "cap_system.h"
 #endif
+#if CONFIG_APP_CLAW_CAP_WIFI_CONTROL
+#include "cap_wifi_control.h"
+#endif
 #if CONFIG_APP_CLAW_CAP_HTTP_REQUEST
 #include "cap_http_request.h"
 #endif
@@ -658,6 +661,16 @@ static esp_err_t app_cap_register_system(const app_claw_config_t *config,
 }
 #endif
 
+#if CONFIG_APP_CLAW_CAP_WIFI_CONTROL
+static esp_err_t app_cap_register_wifi_control(const app_claw_config_t *config,
+                                               const app_claw_storage_paths_t *paths)
+{
+    (void)config;
+    (void)paths;
+    return cap_wifi_control_register_group();
+}
+#endif
+
 #if CONFIG_APP_CLAW_CAP_MEMORY && CONFIG_APP_CLAW_MEMORY_MODE_FULL
 static esp_err_t app_cap_register_memory(const app_claw_config_t *config,
                                          const app_claw_storage_paths_t *paths)
@@ -789,6 +802,9 @@ static const app_capability_group_entry_t s_capability_group_entries[] = {
 #if CONFIG_APP_CLAW_CAP_SYSTEM
     { "cap_system", "System", "Register system cap", true, NULL, app_cap_register_system },
 #endif
+#if CONFIG_APP_CLAW_CAP_WIFI_CONTROL
+    { "cap_wifi_control", "Wi-Fi Control", "Register Wi-Fi control cap", true, NULL, app_cap_register_wifi_control },
+#endif
 #if CONFIG_APP_CLAW_CAP_MEMORY && CONFIG_APP_CLAW_MEMORY_MODE_FULL
     { "claw_memory", "Memory", "Register claw_memory group", true, NULL, app_cap_register_memory },
 #endif
@@ -845,6 +861,9 @@ static const app_capability_group_info_t s_capability_group_infos[] = {
 #endif
 #if CONFIG_APP_CLAW_CAP_SYSTEM
     { "cap_system", "System", true },
+#endif
+#if CONFIG_APP_CLAW_CAP_WIFI_CONTROL
+    { "cap_wifi_control", "Wi-Fi Control", true },
 #endif
 #if CONFIG_APP_CLAW_CAP_MEMORY && CONFIG_APP_CLAW_MEMORY_MODE_FULL
     { "claw_memory", "Memory", true },

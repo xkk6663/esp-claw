@@ -50,7 +50,11 @@ idf_component_register(
         "include"
     REQUIRES
         claw_hw_registry
+        claw_ui_ext
+        audio_hub
+        freertos
     PRIV_REQUIRES
+        cap_wifi_control
         console
 )
 

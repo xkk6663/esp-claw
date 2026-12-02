@@ -8,6 +8,7 @@
 #include "app_claw_cli.h"
 #include "app_capabilities.h"
 #if CONFIG_APP_CLAW_SYSTEM_UI_ENABLE
+#include "claw_ui_ext.h"
 #include "system_ui.h"
 #endif
 
@@ -16,6 +17,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+
+#include "freertos/FreeRTOS.h"
 
 #if CONFIG_APP_CLAW_CAP_SCHEDULER
 #include "cap_scheduler.h"
@@ -47,7 +51,6 @@
 #endif
 #include "esp_check.h"
 #include "esp_log.h"
-#include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #if CONFIG_APP_CLAW_CAP_LUA
@@ -445,6 +448,10 @@ static app_claw_save_config_fn s_save_config;
 static void *s_save_config_user_ctx;
 static app_claw_network_ready_fn s_network_ready;
 static void *s_network_ready_user_ctx;
+static app_claw_voice_key_fn s_voice_key_callback;
+#if CONFIG_APP_CLAW_SYSTEM_UI_ENABLE
+static claw_ui_ext_handle_t s_ui_ext;
+#endif
 
 static void app_claw_audio_start_service(void)
 {
@@ -508,6 +515,17 @@ esp_err_t app_claw_set_network_ready_callback(app_claw_network_ready_fn network_
     s_network_ready = network_ready;
     s_network_ready_user_ctx = user_ctx;
     xSemaphoreGive(s_config_lock);
+    return ESP_OK;
+}
+
+esp_err_t app_claw_set_voice_key_callback(app_claw_voice_key_fn callback)
+{
+    s_voice_key_callback = callback;
+#if CONFIG_APP_CLAW_SYSTEM_UI_ENABLE
+    if (s_ui_ext) {
+        return claw_ui_ext_set_voice_key_cb(s_ui_ext, callback);
+    }
+#endif
     return ESP_OK;
 }
 
@@ -589,13 +607,56 @@ static esp_err_t app_claw_delete_session_history(const char *session_id,
 }
 #endif
 
+#if CONFIG_APP_CLAW_SYSTEM_UI_ENABLE
+#define APP_CLAW_MODE_STOP_WAIT_MS 1200
+
+esp_err_t app_claw_stop_display_apps(void)
+{
+#if CONFIG_APP_CLAW_CAP_LUA
+    char *output = calloc(1, APP_CLAW_UI_JOBS_OUTPUT_LEN);
+    if (!output) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_err_t err = cap_lua_stop_all_jobs("display", APP_CLAW_MODE_STOP_WAIT_MS,
+                                         output, APP_CLAW_UI_JOBS_OUTPUT_LEN);
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "MODE exit Lua app: %s", output);
+    } else {
+        ESP_LOGI(TAG, "MODE exit Lua app: no active display job (%s)", esp_err_to_name(err));
+    }
+    free(output);
+#else
+    esp_err_t err = ESP_OK;
+#endif
+    (void)system_ui_show_task_panel(false);
+    return err;
+}
+
+static void app_claw_exit_app_cb(void *user_ctx)
+{
+    (void)user_ctx;
+    (void)app_claw_stop_display_apps();
+}
+
+#endif
+
 esp_err_t app_claw_ui_start(void)
 {
 #if CONFIG_APP_CLAW_SYSTEM_UI_ENABLE
     ESP_RETURN_ON_ERROR(system_ui_start(NULL), TAG, "start system UI failed");
+
+    const claw_ui_ext_config_t ui_ext_config = {
+        .stop_display = app_claw_stop_display_apps,
+    };
+    ESP_RETURN_ON_ERROR(claw_ui_ext_create(&ui_ext_config, &s_ui_ext),
+                        TAG, "create UI extension failed");
+    ESP_RETURN_ON_ERROR(claw_ui_ext_start(s_ui_ext), TAG, "start UI extension failed");
+    (void)claw_ui_ext_set_voice_key_cb(s_ui_ext, s_voice_key_callback);
 #if CONFIG_APP_CLAW_CAP_LUA
     const system_ui_callbacks_t callbacks = {
         .on_launcher_select = app_claw_app_select_cb,
+        .on_exit_app = app_claw_exit_app_cb,
         .get_tasks = app_claw_lua_jobs_provider,
         .on_stop_task = app_claw_lua_job_stop_cb,
         .on_stop_all_tasks = app_claw_lua_jobs_stop_all_cb,
@@ -707,6 +768,9 @@ static esp_err_t init_apps(const app_claw_storage_paths_t *paths)
     ESP_RETURN_ON_ERROR(app_registry_init(), TAG, "Failed to init App registry");
     ESP_RETURN_ON_ERROR(app_registry_add_directory(paths->apps_root_dir), TAG, "Failed to add writable App directory");
     ESP_RETURN_ON_ERROR(app_registry_add_directory(paths->system_apps_root_dir), TAG, "Failed to add system App directory");
+    /* Make the official DATA App root visible on removable storage even on a
+     * fresh card. Users can then drop apps/<id>/launcher.json packages there. */
+    (void)mkdir(paths->apps_root_dir, 0775);
 #if CONFIG_APP_CLAW_SYSTEM_UI_ENABLE
     ESP_RETURN_ON_ERROR(app_registry_register_changed_cb(app_claw_registry_changed_cb, NULL), TAG, "Failed to register App listener");
 #endif
@@ -730,6 +794,47 @@ static esp_err_t app_claw_publish_startup_event(void)
 #endif
 
 #if CONFIG_APP_CLAW_CAP_CORE
+#define APP_PERSONA_MAX_BYTES 4096
+static char s_system_prompt[APP_PERSONA_MAX_BYTES + 2048];
+
+static size_t app_claw_read_persona(char *buf, size_t cap)
+{
+    const char *candidates[] = {"persona.md"};
+    char path[192];
+
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
+        for (int root = CLAW_PATH_DATA; root <= CLAW_PATH_SYSTEM; root++) {
+            if (claw_paths_join((claw_path_root_t)root, candidates[i], path, sizeof(path)) != ESP_OK) {
+                continue;
+            }
+            FILE *f = fopen(path, "rb");
+            if (!f) {
+                continue;
+            }
+            size_t n = fread(buf, 1, cap - 1, f);
+            fclose(f);
+            buf[n] = '\0';
+            if (n > 0) {
+                ESP_LOGI(TAG, "Persona loaded from %s (%u bytes)", path, (unsigned)n);
+                return n;
+            }
+        }
+    }
+    return 0;
+}
+
+static void app_claw_build_system_prompt(void)
+{
+    char persona[APP_PERSONA_MAX_BYTES + 1];
+
+    if (app_claw_read_persona(persona, sizeof(persona)) == 0) {
+        snprintf(s_system_prompt, sizeof(s_system_prompt), "%s", APP_SYSTEM_PROMPT);
+        return;
+    }
+    snprintf(s_system_prompt, sizeof(s_system_prompt),
+             "%s\n\n# Persona (device-local, user editable)\n%s", APP_SYSTEM_PROMPT, persona);
+}
+
 static void app_claw_fill_core_config(const app_claw_config_t *config, claw_core_config_t *core_config)
 {
     memset(core_config, 0, sizeof(*core_config));
@@ -748,7 +853,7 @@ static void app_claw_fill_core_config(const app_claw_config_t *config, claw_core
     core_config->supports_vision = app_claw_bool_is_true(config->llm_supports_vision);
     core_config->image_remote_url_only = app_claw_bool_is_true(config->llm_image_remote_url_only);
     core_config->instance_id = 0;
-    core_config->system_prompt = APP_SYSTEM_PROMPT;
+    core_config->system_prompt = s_system_prompt[0] ? s_system_prompt : APP_SYSTEM_PROMPT;
 #if CONFIG_APP_CLAW_CAP_MEMORY
 #if CONFIG_APP_CLAW_MEMORY_MODE_FULL
     core_config->persist_context = app_claw_persist_context;
@@ -921,6 +1026,7 @@ esp_err_t app_claw_start(const app_claw_config_t *config, claw_hw_registry_handl
 #endif
 
 #if CONFIG_APP_CLAW_CAP_CORE
+    app_claw_build_system_prompt();
     app_claw_fill_core_config(config, &core_config);
     {
         claw_core_context_provider_t base_providers[] = {

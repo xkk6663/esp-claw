@@ -239,7 +239,7 @@ static esp_err_t configure_sta_mode(const wifi_manager_config_t *config)
              (unsigned)(s_config.sta_ssid ? strlen(s_config.sta_ssid) : 0U),
              wifi_manager_sta_password_is_set() ? 0 : 1,
              (s_config.ap_password && s_config.ap_password[0] != '\0') ? 0 : 1,
-             s_config.ap_behavior ? s_config.ap_behavior : "keep");
+             s_config.ap_behavior ? s_config.ap_behavior : "close_on_sta");
 
     if (s_reconnect_timer) esp_timer_stop(s_reconnect_timer);
     reset_sta_runtime_state();
@@ -437,6 +437,53 @@ esp_err_t wifi_manager_start(const wifi_manager_config_t *config)
     return ESP_OK;
 }
 
+esp_err_t wifi_manager_set_enabled(bool enabled)
+{
+    if (enabled == s_wifi_started) {
+        return ESP_OK;
+    }
+
+    if (!enabled) {
+        if (s_reconnect_timer) {
+            esp_timer_stop(s_reconnect_timer);
+        }
+        esp_err_t err = esp_wifi_stop();
+        if (err != ESP_OK && err != ESP_ERR_WIFI_NOT_INIT) {
+            return err;
+        }
+        s_wifi_started = false;
+        s_connected = false;
+        s_ap_active = false;
+        s_mode = WM_STATE_OFF;
+        if (s_wifi_event_group) {
+            xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+        }
+        ESP_LOGI(TAG, "Wi-Fi radio disabled by user");
+        notify_state_changed(true);
+        return ESP_OK;
+    }
+
+    esp_err_t err = esp_wifi_start();
+    if (err != ESP_OK) {
+        return err;
+    }
+    s_wifi_started = true;
+
+    err = configure_sta_mode(&s_config);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (s_sta_configured) {
+        esp_err_t connect_err = esp_wifi_connect();
+        if (connect_err != ESP_OK && connect_err != ESP_ERR_WIFI_CONN) {
+            ESP_LOGW(TAG, "Wi-Fi enable connect failed: %s", esp_err_to_name(connect_err));
+        }
+    }
+    ESP_LOGI(TAG, "Wi-Fi radio enabled by user");
+    notify_state_changed(true);
+    return ESP_OK;
+}
+
 esp_err_t wifi_manager_apply_sta_config(const wifi_manager_config_t *config)
 {
     if (!config) return ESP_ERR_INVALID_ARG;
@@ -462,6 +509,20 @@ esp_err_t wifi_manager_apply_sta_config(const wifi_manager_config_t *config)
     return ESP_OK;
 }
 
+esp_err_t wifi_manager_connect_sta(const char *ssid, const char *password)
+{
+    wifi_manager_config_t config;
+
+    if (!ssid || !ssid[0]) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    config = s_config;
+    config.sta_ssid = ssid;
+    config.sta_password = (password && password[0]) ? password : NULL;
+    return wifi_manager_apply_sta_config(&config);
+}
+
 esp_err_t wifi_manager_wait_connected(uint32_t timeout_ms)
 {
     if (!s_sta_configured) return ESP_ERR_INVALID_STATE;
@@ -485,6 +546,7 @@ void wifi_manager_get_status(wifi_manager_status_t *status)
     status->sta_connected = s_connected;
     status->ap_active = s_ap_active;
     status->sta_configured = s_sta_configured;
+    status->enabled = s_wifi_started;
     status->sta_ip = s_ip_addr;
     status->ap_ip = s_ap_ip;
     status->ap_ssid = s_ap_ssid;
@@ -503,6 +565,7 @@ esp_err_t wifi_manager_scan_aps(wifi_manager_scan_record_t *records, uint16_t ma
     wifi_scan_config_t scan_cfg = { .show_hidden = true };
     wifi_ap_record_t *ap_records = NULL;
     uint16_t ap_count = 0;
+    bool was_connected = s_connected;
     esp_err_t err;
 
     if (!records || max_records == 0 || !out_count) return ESP_ERR_INVALID_ARG;
@@ -549,6 +612,16 @@ cleanup:
     if (scan_mode != original_mode) {
         esp_err_t restore_err = esp_wifi_set_mode(original_mode);
         if (err == ESP_OK && restore_err != ESP_OK) err = restore_err;
+    }
+    /*
+     * Scanning a connected STA temporarily disconnects it. Restore the
+     * association right away instead of waiting for the 10 s retry timer.
+     */
+    if (was_connected && s_sta_configured && !s_connected) {
+        esp_err_t reconnect_err = esp_wifi_connect();
+        if (reconnect_err != ESP_OK && reconnect_err != ESP_ERR_WIFI_CONN) {
+            ESP_LOGW(TAG, "reconnect after scan failed: %s", esp_err_to_name(reconnect_err));
+        }
     }
     return err;
 }

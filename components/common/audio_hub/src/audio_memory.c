@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "freertos/idf_additions.h"
+#include "freertos/stream_buffer.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
@@ -48,5 +49,23 @@ StreamBufferHandle_t audio_mem_stream_buffer_create(size_t size, size_t trigger_
 
 void audio_mem_stream_buffer_delete(StreamBufferHandle_t buffer)
 {
-    if (buffer) vStreamBufferDeleteWithCaps(buffer);
+    if (buffer == NULL) {
+        return;
+    }
+
+    /*
+     * ESP-IDF v6.1's vStreamBufferGenericDeleteWithCaps() calls
+     * vSemaphoreDelete() on a stream buffer. That treats stream-buffer memory
+     * as a queue and corrupts the heap, so free the static buffers explicitly.
+     */
+    uint8_t *storage = NULL;
+    StaticStreamBuffer_t *static_buffer = NULL;
+    if (xStreamBufferGetStaticBuffers(buffer, &storage, &static_buffer) == pdTRUE) {
+        vStreamBufferDelete(buffer);
+        heap_caps_free(static_buffer);
+        heap_caps_free(storage);
+        return;
+    }
+
+    vStreamBufferDelete(buffer);
 }

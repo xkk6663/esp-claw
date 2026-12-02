@@ -24,6 +24,11 @@ static display_service_touch_observer_handle_t s_touch_observer_handle;
 #define SYSTEM_UI_JOBS_SWIPE_EDGE_PX 32
 #define SYSTEM_UI_JOBS_SWIPE_TRIGGER_PX 54
 #define SYSTEM_UI_JOBS_SWIPE_HORIZONTAL_TOL_PX 48
+#define SYSTEM_UI_APP_SWIPE_EDGE_PX 48
+#define SYSTEM_UI_APP_SWIPE_TRIGGER_PX 64
+#define SYSTEM_UI_EDGE_SWIPE_EDGE_PX 32
+#define SYSTEM_UI_EDGE_SWIPE_TRIGGER_PX 56
+#define SYSTEM_UI_EDGE_SWIPE_VERTICAL_TOL_PX 56
 #define SYSTEM_UI_EVENT_TASK_STACK 6144
 #define SYSTEM_UI_EVENT_TASK_PRIO 4
 
@@ -128,6 +133,29 @@ static void system_ui_handle_network_status_event(const system_ui_work_event_t *
     system_ui_unlock();
 }
 
+static void system_ui_handle_exit_app_event(uint32_t generation)
+{
+    system_ui_exit_app_cb_t cb = NULL;
+    void *user_ctx = NULL;
+
+    if (generation != s_ui.generation) {
+        return;
+    }
+
+    if (display_service_has_exclusive_session()) {
+        if (system_ui_callback_lock() == ESP_OK) {
+            cb = s_ui.exit_app_cb;
+            user_ctx = s_ui.exit_app_user_ctx;
+            system_ui_callback_unlock();
+        }
+        if (cb) {
+            cb(user_ctx);
+        }
+    }
+
+    (void)system_ui_show_home();
+}
+
 static void system_ui_event_task(void *arg)
 {
     (void)arg;
@@ -174,6 +202,101 @@ static void system_ui_event_task(void *arg)
             break;
         case SYSTEM_UI_WORK_EVENT_NETWORK_STATUS:
             system_ui_handle_network_status_event(&event);
+            break;
+        case SYSTEM_UI_WORK_EVENT_CHAT_TEXT:
+            if (system_ui_lock() == ESP_OK) {
+                if (s_ui.started && event.generation == s_ui.generation) {
+                    system_ui_chat_add_text_locked(event.chat_text.role, event.chat_text.text);
+                }
+                system_ui_unlock();
+            }
+            break;
+        case SYSTEM_UI_WORK_EVENT_CHAT_STREAM_TEXT:
+            if (system_ui_lock() == ESP_OK) {
+                if (s_ui.started && event.generation == s_ui.generation) {
+                    system_ui_chat_update_stream_text_locked(event.chat_stream.role,
+                                                            event.chat_stream.text,
+                                                            event.chat_stream.final);
+                }
+                system_ui_unlock();
+            }
+            break;
+        case SYSTEM_UI_WORK_EVENT_CHAT_STATE:
+            if (system_ui_lock() == ESP_OK) {
+                if (s_ui.started && event.generation == s_ui.generation) {
+                    system_ui_chat_set_state_locked(event.chat_state.state);
+                }
+                system_ui_unlock();
+            }
+            break;
+        case SYSTEM_UI_WORK_EVENT_EXIT_APP:
+            system_ui_handle_exit_app_event(event.generation);
+            break;
+        case SYSTEM_UI_WORK_EVENT_OPEN_APP_STORE:
+            if (system_ui_lock() == ESP_OK) {
+                if (s_ui.started && event.generation == s_ui.generation) {
+                    esp_err_t err = system_ui_launcher_launch_app_store();
+                    if (err != ESP_OK) {
+                        ESP_LOGW(SYSTEM_UI_TAG, "open app store failed: %s", esp_err_to_name(err));
+                    }
+                }
+                system_ui_unlock();
+            }
+            break;
+        case SYSTEM_UI_WORK_EVENT_VOLUME_SHOW:
+            if (system_ui_lock() == ESP_OK) {
+                if (s_ui.started && event.generation == s_ui.generation) {
+                    int percent = event.volume.percent;
+                    if (percent < 0 && s_ui.volume_ops_set && s_ui.volume_ops.get) {
+                        if (s_ui.volume_ops.get(&percent) != ESP_OK) {
+                            percent = s_ui.volume_percent;
+                        }
+                    }
+                    if (percent < 0) {
+                        percent = s_ui.volume_percent >= 0 ? s_ui.volume_percent : 80;
+                    }
+                    (void)system_ui_volume_show_locked(percent);
+                }
+                system_ui_unlock();
+            }
+            break;
+        case SYSTEM_UI_WORK_EVENT_BRIGHTNESS_SHOW:
+            if (system_ui_lock() == ESP_OK) {
+                if (s_ui.started && event.generation == s_ui.generation) {
+                    int percent = event.brightness.percent;
+                    if (percent < 0) {
+                        percent = s_ui.brightness_percent;
+                    }
+                    (void)system_ui_brightness_show_locked(percent);
+                }
+                system_ui_unlock();
+            }
+            break;
+        case SYSTEM_UI_WORK_EVENT_RELOAD_HOME:
+            if (event.generation == s_ui.generation) {
+                esp_err_t reload_err = system_ui_reload_home();
+                if (reload_err == ESP_OK && system_ui_lock() == ESP_OK) {
+                    if (s_ui.started && s_ui.tileview &&
+                            s_ui.launcher_reload_page < s_ui.launcher_page_count) {
+                        lv_tileview_set_tile_by_index(s_ui.tileview,
+                                                      (uint8_t)s_ui.launcher_reload_page, 1,
+                                                      LV_ANIM_OFF);
+                    }
+                    system_ui_unlock();
+                } else if (reload_err != ESP_OK && reload_err != ESP_ERR_INVALID_STATE) {
+                    ESP_LOGW(SYSTEM_UI_TAG, "launcher reload failed: %s", esp_err_to_name(reload_err));
+                }
+            }
+            break;
+        case SYSTEM_UI_WORK_EVENT_HARDWARE_KEY:
+            if (system_ui_lock() == ESP_OK) {
+                if (s_ui.started && event.generation == s_ui.generation) {
+                    system_ui_launcher_handle_key_locked(
+                        (system_ui_key_t)event.hardware_key.key,
+                        event.hardware_key.long_press);
+                }
+                system_ui_unlock();
+            }
             break;
         case SYSTEM_UI_WORK_EVENT_STOP:
         default:
@@ -251,9 +374,44 @@ static void system_ui_touch_observer_cb(const display_service_touch_snapshot_t *
         if (s_ui.touch_gesture == SYSTEM_UI_TOUCH_GESTURE_NONE) {
             s_touch_start_x = point->x;
             s_touch_start_y = point->y;
-            if (!display_service_has_exclusive_session() && system_ui_system_overlay_allowed() &&
-                    s_touch_start_y <= SYSTEM_UI_JOBS_SWIPE_EDGE_PX) {
+            /* System HUDs are global: any screen that permits the system
+             * overlay can summon them from the left/right edges. Screens that
+             * forbid the overlay keep the edges untouched. */
+            bool overlay_ok = system_ui_system_overlay_allowed();
+            if (overlay_ok && s_touch_start_y <= SYSTEM_UI_JOBS_SWIPE_EDGE_PX) {
                 s_ui.touch_gesture = SYSTEM_UI_TOUCH_GESTURE_SHOW_JOBS;
+            } else if (s_touch_start_y >= (int32_t)s_ui.height - SYSTEM_UI_APP_SWIPE_EDGE_PX) {
+                s_ui.touch_gesture = SYSTEM_UI_TOUCH_GESTURE_EXIT_APP;
+            } else if (overlay_ok &&
+                       s_touch_start_x >= (int32_t)s_ui.width - SYSTEM_UI_EDGE_SWIPE_EDGE_PX &&
+                       !s_ui.volume_visible) {
+                s_ui.touch_gesture = SYSTEM_UI_TOUCH_GESTURE_SHOW_VOLUME;
+            } else if (overlay_ok &&
+                       s_touch_start_x <= SYSTEM_UI_EDGE_SWIPE_EDGE_PX &&
+                       !s_ui.brightness_visible) {
+                s_ui.touch_gesture = SYSTEM_UI_TOUCH_GESTURE_SHOW_BRIGHTNESS;
+            }
+        } else if (s_ui.touch_gesture == SYSTEM_UI_TOUCH_GESTURE_SHOW_VOLUME) {
+            if (s_touch_start_x - point->x >= SYSTEM_UI_EDGE_SWIPE_TRIGGER_PX &&
+                system_ui_abs_i32(point->y - s_touch_start_y) <= SYSTEM_UI_EDGE_SWIPE_VERTICAL_TOL_PX) {
+                system_ui_work_event_t event = {
+                    .type = SYSTEM_UI_WORK_EVENT_VOLUME_SHOW,
+                    .generation = s_ui.generation,
+                };
+                event.volume.percent = -1;
+                (void)system_ui_post_work_event(&event, 0);
+                s_ui.touch_gesture = SYSTEM_UI_TOUCH_GESTURE_NONE;
+            }
+        } else if (s_ui.touch_gesture == SYSTEM_UI_TOUCH_GESTURE_SHOW_BRIGHTNESS) {
+            if (point->x - s_touch_start_x >= SYSTEM_UI_EDGE_SWIPE_TRIGGER_PX &&
+                system_ui_abs_i32(point->y - s_touch_start_y) <= SYSTEM_UI_EDGE_SWIPE_VERTICAL_TOL_PX) {
+                system_ui_work_event_t event = {
+                    .type = SYSTEM_UI_WORK_EVENT_BRIGHTNESS_SHOW,
+                    .generation = s_ui.generation,
+                };
+                event.brightness.percent = -1;
+                (void)system_ui_post_work_event(&event, 0);
+                s_ui.touch_gesture = SYSTEM_UI_TOUCH_GESTURE_NONE;
             }
         } else if (s_ui.touch_gesture == SYSTEM_UI_TOUCH_GESTURE_SHOW_JOBS &&
                    !s_ui.jobs_visible &&
@@ -261,6 +419,15 @@ static void system_ui_touch_observer_cb(const display_service_touch_snapshot_t *
                    system_ui_abs_i32(point->x - s_touch_start_x) <= SYSTEM_UI_JOBS_SWIPE_HORIZONTAL_TOL_PX) {
             system_ui_work_event_t event = {
                 .type = SYSTEM_UI_WORK_EVENT_SHOW_JOBS,
+                .generation = s_ui.generation,
+            };
+            (void)system_ui_post_work_event(&event, 0);
+            s_ui.touch_gesture = SYSTEM_UI_TOUCH_GESTURE_NONE;
+        } else if (s_ui.touch_gesture == SYSTEM_UI_TOUCH_GESTURE_EXIT_APP &&
+                   s_touch_start_y - point->y >= SYSTEM_UI_APP_SWIPE_TRIGGER_PX &&
+                   system_ui_abs_i32(point->x - s_touch_start_x) <= SYSTEM_UI_JOBS_SWIPE_HORIZONTAL_TOL_PX) {
+            system_ui_work_event_t event = {
+                .type = SYSTEM_UI_WORK_EVENT_EXIT_APP,
                 .generation = s_ui.generation,
             };
             (void)system_ui_post_work_event(&event, 0);
@@ -296,12 +463,17 @@ static void system_ui_state_observer_cb(display_service_state_event_t event, voi
             if (s_ui.jobs_visible) {
                 system_ui_jobs_set_visible_locked(false);
             }
+            system_ui_volume_hide_immediate_locked();
+            system_ui_brightness_hide_immediate_locked();
         }
         break;
     case DISPLAY_SERVICE_STATE_EVENT_EXCLUSIVE_RAW_ENTERED:
+        system_ui_volume_hide_immediate_locked();
+        system_ui_brightness_hide_immediate_locked();
         break;
     case DISPLAY_SERVICE_STATE_EVENT_EXCLUSIVE_LVGL_EXITED:
     case DISPLAY_SERVICE_STATE_EVENT_EXCLUSIVE_RAW_EXITED:
+        system_ui_brightness_restore_dim_locked();
         if (s_ui.home_reload_pending) {
             s_ui.home_reload_pending = false;
             reload_home = true;
@@ -322,7 +494,7 @@ static void system_ui_state_observer_cb(display_service_state_event_t event, voi
 
 static bool system_ui_system_overlay_visible_locked(void)
 {
-    return s_ui.jobs_visible;
+    return s_ui.jobs_visible || s_ui.volume_visible || s_ui.brightness_visible;
 }
 
 void system_ui_dummy_draw_suspend_for_overlay_locked(void)
@@ -351,6 +523,8 @@ static void system_ui_clear_callbacks_locked(void)
     s_ui.jobs_stop_all_user_ctx = NULL;
     s_ui.launcher_select_cb = NULL;
     s_ui.launcher_select_user_ctx = NULL;
+    memset(&s_ui.volume_ops, 0, sizeof(s_ui.volume_ops));
+    s_ui.volume_ops_set = false;
     system_ui_callback_unlock();
 }
 
@@ -359,6 +533,8 @@ static void system_ui_delete_ui_locked(void)
     s_ui.started = false;
     s_ui.home_reload_pending = false;
     display_service_set_default_screen_locked(NULL);
+    system_ui_delete_brightness_locked();
+    system_ui_delete_volume_locked();
     system_ui_delete_jobs_locked();
     system_ui_delete_overlay_locked();
     system_ui_delete_home_locked();
@@ -413,6 +589,12 @@ esp_err_t system_ui_start(const system_ui_config_t *config)
     }
     if (ret == ESP_OK) {
         ret = system_ui_create_jobs_locked();
+    }
+    if (ret == ESP_OK) {
+        ret = system_ui_create_volume_locked();
+    }
+    if (ret == ESP_OK) {
+        ret = system_ui_create_brightness_locked();
     }
     s_ui.started = ret == ESP_OK;
     system_ui_unlock();
@@ -479,6 +661,10 @@ esp_err_t system_ui_set_callbacks(const system_ui_callbacks_t *callbacks, void *
                         SYSTEM_UI_TAG, "set task action callback failed");
     ESP_RETURN_ON_ERROR(system_ui_jobs_set_stop_all_callback(callbacks->on_stop_all_tasks, user_ctx),
                         SYSTEM_UI_TAG, "set stop-all task callback failed");
+    ESP_RETURN_ON_ERROR(system_ui_callback_lock(), SYSTEM_UI_TAG, "callback lock failed");
+    s_ui.exit_app_cb = callbacks->on_exit_app;
+    s_ui.exit_app_user_ctx = user_ctx;
+    system_ui_callback_unlock();
     return ESP_OK;
 }
 
@@ -498,9 +684,95 @@ esp_err_t system_ui_show_task_panel(bool visible)
     return system_ui_jobs_set_visible(visible);
 }
 
+esp_err_t system_ui_show_app_store(void)
+{
+    system_ui_work_event_t event = {
+        .type = SYSTEM_UI_WORK_EVENT_OPEN_APP_STORE,
+        .generation = s_ui.generation,
+    };
+
+    if (!s_ui.started) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return system_ui_post_work_event(&event, pdMS_TO_TICKS(50));
+}
+
+bool system_ui_is_chat_visible(void)
+{
+    bool visible = false;
+
+    if (system_ui_lock() != ESP_OK) {
+        return false;
+    }
+    if (s_ui.started && s_ui.app_tile && s_ui.chat_tile &&
+            !lv_obj_has_flag(s_ui.app_tile, LV_OBJ_FLAG_HIDDEN) &&
+            !lv_obj_has_flag(s_ui.chat_tile, LV_OBJ_FLAG_HIDDEN)) {
+        visible = true;
+    }
+    system_ui_unlock();
+    return visible;
+}
+
+bool system_ui_is_home_active(void)
+{
+    bool active = false;
+
+    if (system_ui_lock() != ESP_OK) {
+        return false;
+    }
+    if (s_ui.started && s_ui.home_screen &&
+            lv_display_get_screen_active(NULL) == s_ui.home_screen &&
+            !display_service_has_exclusive_session()) {
+        active = true;
+    }
+    system_ui_unlock();
+    return active;
+}
+
+esp_err_t system_ui_set_volume_ops(const system_ui_volume_ops_t *ops)
+{
+    ESP_RETURN_ON_FALSE(ops != NULL, ESP_ERR_INVALID_ARG, SYSTEM_UI_TAG, "volume ops missing");
+    ESP_RETURN_ON_FALSE(ops->get != NULL || ops->set != NULL, ESP_ERR_INVALID_ARG,
+                        SYSTEM_UI_TAG, "volume ops empty");
+    ESP_RETURN_ON_ERROR(system_ui_callback_lock(), SYSTEM_UI_TAG, "callback lock failed");
+    s_ui.volume_ops = *ops;
+    s_ui.volume_ops_set = true;
+    system_ui_callback_unlock();
+    return ESP_OK;
+}
+
+esp_err_t system_ui_show_volume(int percent)
+{
+    system_ui_work_event_t event = {
+        .type = SYSTEM_UI_WORK_EVENT_VOLUME_SHOW,
+        .generation = s_ui.generation,
+    };
+
+    if (!s_ui.started) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    percent = (int)system_ui_clamp_i32(percent, 0, 100);
+    event.volume.percent = percent;
+    return system_ui_post_work_event(&event, pdMS_TO_TICKS(50));
+}
+
 esp_err_t system_ui_refresh_tasks(void)
 {
     return system_ui_jobs_request_refresh();
+}
+
+esp_err_t system_ui_handle_hardware_key(system_ui_key_t key, system_ui_key_event_t event)
+{
+    if (!s_ui.started) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    system_ui_work_event_t work_event = {
+        .type = SYSTEM_UI_WORK_EVENT_HARDWARE_KEY,
+        .generation = s_ui.generation,
+    };
+    work_event.hardware_key.key = (int)key;
+    work_event.hardware_key.long_press = (event == SYSTEM_UI_KEY_EVENT_LONG_PRESS);
+    return system_ui_post_work_event(&work_event, pdMS_TO_TICKS(50));
 }
 
 esp_err_t system_ui_lock(void)

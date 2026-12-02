@@ -1,0 +1,10 @@
+idf_component_register(
+    SRCS
+        "claw_ui_ext.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        system_ui
+        button_service
+        audio_hub
+)

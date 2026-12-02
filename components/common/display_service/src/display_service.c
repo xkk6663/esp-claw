@@ -569,6 +569,17 @@ static esp_err_t display_service_touch_read_cb(esp_lcd_touch_handle_t tp,
         return err != ESP_OK ? err : ESP_ERR_INVALID_SIZE;
     }
 
+    static uint8_t last_count;
+    if (*count != last_count) {
+        if (*count > 0) {
+            ESP_LOGI(TAG, "touch sample count=%u first=(%u,%u)", *count,
+                     points[0].x, points[0].y);
+        } else {
+            ESP_LOGI(TAG, "touch released");
+        }
+        last_count = *count;
+    }
+
     for (uint8_t i = 0; i < *count; i++) {
         for (uint8_t j = 0; j < i; j++) {
             if (points[i].track_id == points[j].track_id) {
@@ -1277,8 +1288,13 @@ static esp_err_t display_service_exit_dummy_draw(const char *owner)
         display_service_dummy_unlock();
         return ret;
     }
-    /* Restore visibility before releasing RAW ownership, including overlay suspension. */
+    /* Restore visibility before releasing RAW ownership, including overlay suspension.
+     * RGB panels do not implement disp_on_off; visibility is already on, so this
+     * unsupported result must not abort the rest of the cleanup. */
     ret = s_display.panel ? esp_lcd_panel_disp_on_off(s_display.panel, true) : ESP_ERR_INVALID_STATE;
+    if (ret == ESP_ERR_NOT_SUPPORTED) {
+        ret = ESP_OK;
+    }
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "restore panel visibility failed: %s", esp_err_to_name(ret));
         display_service_unlock();

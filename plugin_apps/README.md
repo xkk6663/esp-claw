@@ -30,5 +30,5 @@ python plugin_apps/tools/check_app_packages.py
 Install with:
 
 ```powershell
-pwsh -File tools/provision_sd_assets.ps1 -SdRoot <mounted-sd-root>
+pwsh -File tools/provision_assets.ps1 -Root <mounted-data-root>
 ```

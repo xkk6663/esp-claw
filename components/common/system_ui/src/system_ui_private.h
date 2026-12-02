@@ -30,7 +30,16 @@ extern "C" {
 #define SYSTEM_UI_TASK_STACK 8192
 #define SYSTEM_UI_TASK_PRIO 5
 #define SYSTEM_UI_STOP_TIMEOUT_MS 5000
-#define SYSTEM_UI_DEFAULT_FONT_PATH "fonts/NotoSansSC-Regular-sub.ttf"
+/* Full CJK (CN/JP/KR) font installed on the DATA root or SYSTEM image. */
+#define SYSTEM_UI_DEFAULT_FONT_PATH "fonts/esp-claw-cjk-regular.ttf"
+/* Older SD cards carry this Simplified-Chinese-only file; still accepted. */
+#define SYSTEM_UI_LEGACY_FONT_PATH "fonts/NotoSansSC-CJK.ttf"
+/* Small firmware-baked subset used when neither of the above can be opened. */
+#define SYSTEM_UI_FALLBACK_FONT_PATH "fonts/NotoSansSC-Regular-sub.ttf"
+#define SYSTEM_UI_EMOJI_ROOT "A:/sdcard/emoji"
+#define SYSTEM_UI_EMOJI_FS_ROOT "/sdcard/emoji"
+#define SYSTEM_UI_EMOJI_SYSTEM_ROOT "A:/system/emoji"
+#define SYSTEM_UI_EMOJI_SYSTEM_FS_ROOT "/system/emoji"
 #define SYSTEM_UI_DEFAULT_FONT_SIZE 24
 #define SYSTEM_UI_CLOCK_FONT_SIZE 72
 #define SYSTEM_UI_PATH_MAX 256
@@ -41,6 +50,8 @@ extern "C" {
 #define SYSTEM_UI_LAUNCHER_MAX_TILES 16
 #define SYSTEM_UI_JOBS_MAX_ITEMS 8
 #define SYSTEM_UI_EVENT_QUEUE_LEN 12
+#define SYSTEM_UI_CHAT_TEXT_MAX 512
+#define SYSTEM_UI_TRAILING_PAGE_COUNT 0 /* chat/Wi-Fi are overlay apps, not trailing tiles */
 
 #define SYSTEM_UI_JOB_TITLE_LEN SYSTEM_UI_TASK_TITLE_LEN
 #define SYSTEM_UI_JOB_STATUS_LEN SYSTEM_UI_TASK_STATUS_LEN
@@ -78,6 +89,8 @@ typedef system_ui_tasks_stop_all_cb_t system_ui_jobs_stop_all_cb_t;
 #define SYSTEM_UI_COLOR_BUTTON_BG 0xf2f4f8
 #define SYSTEM_UI_COLOR_BUTTON_TEXT 0x0d0f14
 #endif
+#define SYSTEM_UI_COLOR_ACCENT 0x43e98b
+#define SYSTEM_UI_COLOR_DANGER 0xff5c65
 
 static inline lv_color_t system_ui_color(uint32_t hex)
 {
@@ -121,6 +134,7 @@ typedef struct system_ui_launcher_app_t {
     size_t icon_data_size;
     uint16_t icon_side;
     int order;
+    bool readonly;
     struct system_ui_launcher_app_t *next;
 } system_ui_launcher_app_t;
 
@@ -136,11 +150,23 @@ typedef enum {
     SYSTEM_UI_WORK_EVENT_JOBS_REFRESH,
     SYSTEM_UI_WORK_EVENT_JOBS_ACTION,
     SYSTEM_UI_WORK_EVENT_NETWORK_STATUS,
+    SYSTEM_UI_WORK_EVENT_HARDWARE_KEY,
+    SYSTEM_UI_WORK_EVENT_CHAT_TEXT,
+    SYSTEM_UI_WORK_EVENT_CHAT_STREAM_TEXT,
+    SYSTEM_UI_WORK_EVENT_CHAT_STATE,
+    SYSTEM_UI_WORK_EVENT_EXIT_APP,
+    SYSTEM_UI_WORK_EVENT_OPEN_APP_STORE,
+    SYSTEM_UI_WORK_EVENT_VOLUME_SHOW,
+    SYSTEM_UI_WORK_EVENT_BRIGHTNESS_SHOW,
+    SYSTEM_UI_WORK_EVENT_RELOAD_HOME,
 } system_ui_work_event_type_t;
 
 typedef enum {
     SYSTEM_UI_TOUCH_GESTURE_NONE = 0,
     SYSTEM_UI_TOUCH_GESTURE_SHOW_JOBS,
+    SYSTEM_UI_TOUCH_GESTURE_EXIT_APP,
+    SYSTEM_UI_TOUCH_GESTURE_SHOW_VOLUME,
+    SYSTEM_UI_TOUCH_GESTURE_SHOW_BRIGHTNESS,
 } system_ui_touch_gesture_t;
 
 typedef struct {
@@ -160,6 +186,28 @@ typedef struct {
             bool sta_connected;
             char ap_ssid[64];
         } network_status;
+        struct {
+            int key;
+            bool long_press;
+        } hardware_key;
+        struct {
+            int role;
+            char text[SYSTEM_UI_CHAT_TEXT_MAX];
+        } chat_text;
+        struct {
+            int role;
+            bool final;
+            char text[SYSTEM_UI_CHAT_TEXT_MAX];
+        } chat_stream;
+        struct {
+            int state;
+        } chat_state;
+        struct {
+            int percent;
+        } volume;
+        struct {
+            int percent;
+        } brightness;
     };
     char launcher_id[SYSTEM_UI_LAUNCHER_ID_LEN];
     char launcher_title[SYSTEM_UI_LAUNCHER_TITLE_LEN];
@@ -181,7 +229,10 @@ typedef struct {
     lv_obj_t *home_screen;
     lv_obj_t *home_tile;
     lv_obj_t *tileview;
+    lv_obj_t *app_tile;
     lv_obj_t *launcher_first_tile;
+    lv_obj_t *chat_tile;
+    lv_obj_t *home_grid;
     lv_obj_t *status_label;
     lv_obj_t *time_label;
     lv_obj_t *date_label;
@@ -189,6 +240,29 @@ typedef struct {
     lv_obj_t *overlay_root;
     lv_obj_t *overlay_dot;
     lv_timer_t *overlay_timer;
+    lv_obj_t *volume_root;
+    lv_obj_t *volume_hit;
+    lv_obj_t *volume_track;
+    lv_obj_t *volume_fill;
+    lv_obj_t *volume_knob;
+    lv_obj_t *volume_value_label;
+    lv_timer_t *volume_hide_timer;
+    system_ui_volume_ops_t volume_ops;
+    bool volume_ops_set;
+    bool volume_visible;
+    bool volume_dragging;
+    int volume_percent;
+    lv_obj_t *brightness_dim;
+    lv_obj_t *brightness_root;
+    lv_obj_t *brightness_hit;
+    lv_obj_t *brightness_track;
+    lv_obj_t *brightness_fill;
+    lv_obj_t *brightness_knob;
+    lv_obj_t *brightness_value_label;
+    lv_timer_t *brightness_hide_timer;
+    bool brightness_visible;
+    bool brightness_dragging;
+    int brightness_percent;
     lv_obj_t *jobs_root;
     lv_obj_t *jobs_panel;
     lv_obj_t *jobs_list;
@@ -210,6 +284,8 @@ typedef struct {
     system_ui_jobs_row_t jobs_rows[SYSTEM_UI_JOBS_MAX_ITEMS];
     system_ui_launcher_select_cb_t launcher_select_cb;
     void *launcher_select_user_ctx;
+    system_ui_exit_app_cb_t exit_app_cb;
+    void *exit_app_user_ctx;
     system_ui_launcher_layout_t launcher_layout;
     system_ui_launcher_app_t *launcher_apps;
     lv_image_dsc_t launcher_default_icon_dsc;
@@ -217,6 +293,19 @@ typedef struct {
     size_t launcher_default_icon_data_size;
     size_t launcher_app_count;
     size_t launcher_page_count;
+    bool launcher_edit_mode;
+    bool launcher_dragging;
+    bool launcher_drag_moved;
+    system_ui_launcher_app_t *launcher_selected;
+    lv_obj_t *launcher_selected_card;
+    lv_obj_t *launcher_edit_bar;
+    lv_obj_t *launcher_edit_bar_tile;
+    lv_obj_t *launcher_confirm;
+    lv_obj_t *launcher_toast;
+    lv_timer_t *launcher_toast_timer;
+    size_t launcher_reload_page;
+    int32_t launcher_drag_offset_x;
+    int32_t launcher_drag_offset_y;
     lv_font_t *font;
     lv_font_t *clock_font;
     uint8_t *font_data;
@@ -263,10 +352,36 @@ void system_ui_load_screen_locked(lv_obj_t *screen);
 
 esp_err_t system_ui_launcher_load_locked(void);
 esp_err_t system_ui_launcher_create_pages_locked(void);
+esp_err_t system_ui_launcher_create_home_cards_locked(lv_obj_t *parent, int32_t card_w,
+                                                      int32_t card_h, int32_t icon_side);
+esp_err_t system_ui_launcher_launch_app(const char *app_id);
+esp_err_t system_ui_launcher_launch_app_store(void);
 void system_ui_launcher_delete_locked(void);
+void system_ui_launcher_handle_key_locked(system_ui_key_t key, bool long_press);
+
+esp_err_t system_ui_chat_create_locked(lv_obj_t *tile);
+void system_ui_chat_delete_locked(void);
+void system_ui_chat_add_text_locked(int role, const char *text);
+void system_ui_chat_update_stream_text_locked(int role, const char *text, bool final);
+void system_ui_chat_set_state_locked(int state);
+void system_ui_chat_clear_locked(void);
+void system_ui_chat_close_input_locked(void);
+
+esp_err_t system_ui_emoji_create_locked(lv_obj_t *parent, int32_t y, uint16_t scale);
+void system_ui_emoji_set_state_locked(int state);
+void system_ui_emoji_delete_locked(void);
 
 esp_err_t system_ui_create_overlay_locked(void);
 void system_ui_delete_overlay_locked(void);
+esp_err_t system_ui_create_volume_locked(void);
+void system_ui_delete_volume_locked(void);
+esp_err_t system_ui_volume_show_locked(int percent);
+void system_ui_volume_hide_immediate_locked(void);
+esp_err_t system_ui_create_brightness_locked(void);
+void system_ui_delete_brightness_locked(void);
+esp_err_t system_ui_brightness_show_locked(int percent);
+void system_ui_brightness_hide_immediate_locked(void);
+void system_ui_brightness_restore_dim_locked(void);
 
 esp_err_t system_ui_vibration_init(void);
 void system_ui_vibration_deinit(void);

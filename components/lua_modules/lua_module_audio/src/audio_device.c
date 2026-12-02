@@ -42,6 +42,15 @@ static esp_err_t audio_device_open_output(audio_device_t *dev)
                                            AUDIO_MIXER_TRACK_APP,
                                            audio_device_owner_tag(),
                                            &track);
+    if (err == ESP_ERR_INVALID_STATE) {
+        /* The APP track is commonly held by the voice chat service even while
+         * idle. UI/App tones can share the mixer through the otherwise unused
+         * SYSTEM track instead of failing the whole open. */
+        err = audio_mixer_open_track(mixer,
+                                     AUDIO_MIXER_TRACK_SYSTEM,
+                                     audio_device_owner_tag(),
+                                     &track);
+    }
     if (err != ESP_OK) {
         return err;
     }

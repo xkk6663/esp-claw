@@ -41,6 +41,7 @@ static const config_field_def_t CONFIG_FIELDS[] = {
     CONFIG_FIELD("wifi",         ap_ssid),
     CONFIG_FIELD("wifi",         ap_password),
     CONFIG_FIELD("wifi",         ap_behavior),
+    CONFIG_FIELD("console",      console_password),
 
     CONFIG_FIELD("llm",          llm_api_key),
     CONFIG_FIELD("llm",          llm_backend_type),
@@ -78,6 +79,20 @@ static const config_field_def_t CONFIG_FIELDS[] = {
     CONFIG_FIELD("capabilities", llm_visible_cap_groups),
 
     CONFIG_FIELD("skills",       enabled_lua_modules),
+
+    CONFIG_FIELD("asr",          asr_enabled),
+    CONFIG_FIELD("asr",          asr_api_key),
+    CONFIG_FIELD("asr",          asr_base_url),
+    CONFIG_FIELD("asr",          asr_model),
+    CONFIG_FIELD("asr",          asr_language),
+
+    CONFIG_FIELD("tts",          tts_enabled),
+    CONFIG_FIELD("tts",          tts_api_key),
+    CONFIG_FIELD("tts",          tts_base_url),
+    CONFIG_FIELD("tts",          tts_model),
+    CONFIG_FIELD("tts",          tts_voice),
+    CONFIG_FIELD("tts",          tts_format),
+    CONFIG_FIELD("tts",          tts_sample_rate),
 
     CONFIG_FIELD("time",         time_timezone),
 };
@@ -190,6 +205,7 @@ static bool is_sensitive_config_field(const char *name)
     static const char *SENSITIVE_FIELDS[] = {
         "wifi_password",
         "ap_password",
+        "console_password",
         "llm_api_key",
         "qq_app_secret",
         "feishu_app_secret",
@@ -198,6 +214,8 @@ static bool is_sensitive_config_field(const char *name)
         "search_brave_key",
         "search_tavily_key",
         "search_bocha_key",
+        "asr_api_key",
+        "tts_api_key",
         NULL,
     };
 
@@ -521,7 +539,7 @@ esp_err_t http_server_register_config_routes(httpd_handle_t server)
     };
 
     for (size_t i = 0; i < sizeof(handlers) / sizeof(handlers[0]); ++i) {
-        esp_err_t err = httpd_register_uri_handler(server, &handlers[i]);
+        esp_err_t err = http_server_register_guarded_uri(server, &handlers[i], HTTP_GUARD_CONSOLE);
         if (err != ESP_OK) {
             return err;
         }

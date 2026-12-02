@@ -43,11 +43,32 @@ export type AppConfig = {
   llm_visible_cap_groups: string;
   enabled_lua_modules: string;
   time_timezone: string;
+  asr_enabled: string;
+  asr_api_key: string;
+  asr_base_url: string;
+  asr_model: string;
+  asr_language: string;
+  tts_enabled: string;
+  tts_api_key: string;
+  tts_base_url: string;
+  tts_model: string;
+  tts_voice: string;
+  tts_format: string;
+  tts_sample_rate: string;
 };
 
 /** Server-side configuration groups (must stay in sync with
  * CONFIG_FIELDS in http_server_config_api.c). */
-export type ConfigGroup = 'wifi' | 'llm' | 'im' | 'search' | 'capabilities' | 'skills' | 'time';
+export type ConfigGroup =
+  | 'wifi'
+  | 'llm'
+  | 'im'
+  | 'search'
+  | 'asr'
+  | 'tts'
+  | 'capabilities'
+  | 'skills'
+  | 'time';
 
 export const GROUP_FIELDS: Record<ConfigGroup, (keyof AppConfig)[]> = {
   wifi: ['wifi_ssid', 'wifi_password', 'ap_ssid', 'ap_password', 'ap_behavior'],
@@ -86,6 +107,16 @@ export const GROUP_FIELDS: Record<ConfigGroup, (keyof AppConfig)[]> = {
     'search_tavily_key',
     'search_http_allowlist',
   ],
+  asr: ['asr_enabled', 'asr_api_key', 'asr_base_url', 'asr_model', 'asr_language'],
+  tts: [
+    'tts_enabled',
+    'tts_api_key',
+    'tts_base_url',
+    'tts_model',
+    'tts_voice',
+    'tts_format',
+    'tts_sample_rate',
+  ],
   capabilities: ['enabled_cap_groups', 'llm_visible_cap_groups'],
   skills: ['enabled_lua_modules'],
   time: ['time_timezone'],
@@ -104,6 +135,8 @@ export const SECRET_CONFIG_FIELDS: readonly (keyof AppConfig)[] = [
   'search_brave_key',
   'search_tavily_key',
   'search_bocha_key',
+  'asr_api_key',
+  'tts_api_key',
 ];
 
 /** Build a partial-write patch containing only keys whose values differ
@@ -253,6 +286,18 @@ export async function saveConfigPatch(patch: Partial<AppConfig>) {
       body: JSON.stringify(patch),
     },
     'Failed to save config',
+  );
+}
+
+export async function changeConsolePassword(currentPassword: string, newPassword: string) {
+  return request<{ ok?: boolean; message?: string; error?: string }>(
+    '/api/console/password',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    },
+    'Failed to update console password',
   );
 }
 

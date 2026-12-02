@@ -23,6 +23,8 @@
 #include "esp_system.h"
 #include "esp_board_manager_includes.h"
 #include "captive_dns.h"
+#include "mcp_mdns.h"
+#include "mdns.h"
 #include "cmd_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -30,6 +32,8 @@
 #include "cap_im_wechat.h"
 #endif
 #include "app_config.h"
+#include "system_ui.h"
+#include "voice_chat.h"
 
 #define APP_ENABLE_MEM_LOG        (0)
 
@@ -54,15 +58,6 @@ static esp_err_t app_allocate_runtime_state(void)
     return ESP_OK;
 }
 
-static void app_free_runtime_state(void)
-{
-    free(s_claw_config);
-    s_claw_config = NULL;
-
-    free(s_config);
-    s_config = NULL;
-}
-
 static void log_wifi_startup_config(const app_config_t *config)
 {
     ESP_LOGI(TAG,
@@ -74,7 +69,7 @@ static void log_wifi_startup_config(const app_config_t *config)
              "Wi-Fi startup AP: ssid=%s pwd_len=%u behavior=%s",
              config->ap_ssid[0] ? config->ap_ssid : "(auto:mac-suffix)",
              (unsigned)strlen(config->ap_password),
-             config->ap_behavior[0] ? config->ap_behavior : "keep");
+             config->ap_behavior[0] ? config->ap_behavior : "close_on_sta");
 }
 
 static void on_wifi_state_changed(bool connected, void *user_ctx)
@@ -94,6 +89,23 @@ static void on_wifi_state_changed(bool connected, void *user_ctx)
     esp_err_t err = app_claw_set_network_status(connected, ap_ssid);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Failed to update network UI: %s", esp_err_to_name(err));
+    }
+
+    /*
+     * The HTTPS console is only exposed after the device has joined the LAN
+     * and the provisioning AP is closed. While the AP is broadcasting, port 80
+     * is the only web endpoint and serves the plain HTTP portal.
+     */
+    if (connected && !status.ap_active) {
+        err = http_server_enable_https();
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Failed to start HTTPS console: %s", esp_err_to_name(err));
+        }
+    } else if (!connected) {
+        err = http_server_disable_https();
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Failed to stop HTTPS console: %s", esp_err_to_name(err));
+        }
     }
 }
 
@@ -395,6 +407,94 @@ static void memory_monitor_task(void *arg)
 }
 #endif
 
+static void start_console_mdns(void)
+{
+    esp_err_t err = mcp_mdns_init(MCP_MDNS_DEFAULT_HOSTNAME, MCP_MDNS_DEFAULT_INSTANCE);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "mDNS init failed: %s", esp_err_to_name(err));
+        return;
+    }
+
+    mdns_txt_item_t http_txt[] = {
+        {"path", "/portal"},
+        {"scheme", "http"},
+    };
+    err = mdns_service_add("ESP-Claw Portal", "_http", "_tcp", 80, http_txt, 2);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "mDNS portal service failed: %s", esp_err_to_name(err));
+    }
+
+    mdns_txt_item_t https_txt[] = {
+        {"path", "/"},
+        {"scheme", "https"},
+    };
+    err = mdns_service_add("ESP-Claw Console", "_https", "_tcp", 443, https_txt, 2);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "mDNS console service failed: %s", esp_err_to_name(err));
+    }
+
+    ESP_LOGI(TAG, "mDNS: http://%s.local/portal (AP)  https://%s.local/ (LAN)",
+             MCP_MDNS_DEFAULT_HOSTNAME, MCP_MDNS_DEFAULT_HOSTNAME);
+}
+
+static void main_voice_text_callback(voice_chat_role_t role, const char *text, void *user_ctx)
+{
+    (void)user_ctx;
+    if (text && text[0]) {
+        (void)system_ui_chat_add_text((int)role, text);
+    }
+}
+
+static void main_voice_partial_text_callback(const char *text, bool final, void *user_ctx)
+{
+    (void)user_ctx;
+    (void)system_ui_chat_update_stream_text(0, text, final);
+}
+
+static void main_voice_state_callback(voice_chat_state_t state, void *user_ctx)
+{
+    (void)user_ctx;
+    (void)system_ui_chat_set_state((int)state);
+}
+
+static esp_err_t main_chat_send_text(const char *text, void *user_ctx)
+{
+    (void)user_ctx;
+    return voice_chat_submit_text(text);
+}
+
+static bool main_chat_tts_get(void *user_ctx)
+{
+    (void)user_ctx;
+    return voice_chat_get_tts_enabled();
+}
+
+static esp_err_t main_chat_tts_set(bool enabled, void *user_ctx)
+{
+    (void)user_ctx;
+    voice_chat_set_tts_enabled(enabled);
+    return ESP_OK;
+}
+
+static void main_mode_voice_key_callback(bool pressed)
+{
+    if (pressed) {
+        esp_err_t show_err = system_ui_show_chat();
+        if (show_err != ESP_OK) {
+            ESP_LOGD(TAG, "chat page not shown: %s", esp_err_to_name(show_err));
+        }
+        if (voice_chat_get_state() == VOICE_CHAT_SPEAKING) {
+            voice_chat_interrupt();
+            return;
+        }
+    }
+    esp_err_t err = pressed ? voice_chat_begin() : voice_chat_end();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "voice key %s failed: %s",
+                 pressed ? "begin" : "end", esp_err_to_name(err));
+    }
+}
+
 void app_main(void)
 {
     esp_log_level_set("esp-x509-crt-bundle", ESP_LOG_WARN);
@@ -426,6 +526,9 @@ void app_main(void)
     ESP_ERROR_CHECK(wifi_manager_init());
 
     ESP_ERROR_CHECK(app_claw_ui_start());
+    ESP_ERROR_CHECK(system_ui_set_chat_sender(main_chat_send_text, NULL));
+    ESP_ERROR_CHECK(system_ui_set_chat_tts_callbacks(main_chat_tts_get,
+                                                    main_chat_tts_set, NULL));
 
     ESP_ERROR_CHECK(http_server_init(&(http_server_config_t) {
         .storage_base_path = app_fs_storage_base_path(),
@@ -457,6 +560,21 @@ void app_main(void)
         ESP_LOGE(TAG, "Wi-Fi start failed: %s", esp_err_to_name(wifi_err));
     } else {
         ESP_ERROR_CHECK(http_server_start());
+
+        /*
+         * If a saved STA association completed before http_server_start(), the
+         * state callback may already have fired while only the portal existed.
+         * Re-check once now so the LAN console is not left unstarted.
+         */
+        wifi_manager_status_t boot_status = {0};
+        wifi_manager_get_status(&boot_status);
+        if (boot_status.sta_connected && !boot_status.ap_active) {
+            if (http_server_enable_https() != ESP_OK) {
+                ESP_LOGW(TAG, "HTTPS console start deferred; will retry on next Wi-Fi event");
+            }
+        }
+
+        start_console_mdns();
         if (captive_dns_start(&(captive_dns_config_t) {
                 .ap_netif = wifi_manager_get_ap_netif(),
                 .configure_dhcp_dns = true,
@@ -472,7 +590,7 @@ void app_main(void)
         if (status.ap_active) {
             const char *portal_auth = s_config->ap_password[0] ? "wpa2" : "open";
             ESP_LOGW(TAG,
-                     "*** Provisioning portal: SSID=\"%s\" (auth=%s) IP=%s URL=http://%s/ ***",
+                     "*** Provisioning portal: SSID=\"%s\" (auth=%s) IP=%s URL=http://%s/ (mDNS http://esp-claw.local/portal) ***",
                      status.ap_ssid,
                      portal_auth,
                      status.ap_ip,
@@ -486,11 +604,28 @@ void app_main(void)
     ESP_ERROR_CHECK(http_server_webim_bind_im());
 #endif
 
+    /* On-device voice loop (PTT on GPIO0). Failure here must not abort boot. */
+    if (voice_chat_start() != ESP_OK) {
+        ESP_LOGW(TAG, "voice chat disabled (see voice_chat logs)");
+    } else {
+        ESP_ERROR_CHECK(app_claw_set_voice_key_callback(main_mode_voice_key_callback));
+        esp_err_t cb_err = voice_chat_register_text_callback(main_voice_text_callback, NULL);
+        if (cb_err != ESP_OK) {
+            ESP_LOGW(TAG, "voice text callback failed: %s", esp_err_to_name(cb_err));
+        }
+        cb_err = voice_chat_register_partial_text_callback(main_voice_partial_text_callback, NULL);
+        if (cb_err != ESP_OK) {
+            ESP_LOGW(TAG, "voice partial callback failed: %s", esp_err_to_name(cb_err));
+        }
+        cb_err = voice_chat_register_state_callback(main_voice_state_callback, NULL);
+        if (cb_err != ESP_OK) {
+            ESP_LOGW(TAG, "voice state callback failed: %s", esp_err_to_name(cb_err));
+        }
+    }
+
     register_wifi_command();
 
 #if APP_ENABLE_MEM_LOG
     xTaskCreate(memory_monitor_task, "mem_mon", 4096, NULL, 1, NULL);
 #endif
-
-    app_free_runtime_state();
 }

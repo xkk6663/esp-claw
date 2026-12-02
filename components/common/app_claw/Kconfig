@@ -158,6 +158,12 @@ menu "App Claw Config"
                 Enable the system capability and keep app_claw's direct dependency
                 on cap_system.
 
+        config APP_CLAW_CAP_WIFI_CONTROL
+            bool "Enable Wi-Fi control capability"
+            default y
+            help
+                Enable the generic Wi-Fi control capability used by Lua Wi-Fi apps.
+
         config APP_CLAW_CAP_LLM_INSPECT
             bool "Enable LLM inspect capability"
             default y

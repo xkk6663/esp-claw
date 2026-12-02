@@ -37,6 +37,8 @@ typedef struct {
     http_webim_receipt_t webim_receipts[HTTP_WEBIM_RECEIPTS];
     size_t webim_receipt_next;
     httpd_handle_t server;
+    httpd_handle_t plain_server;
+    bool secure;
     char boot_id[17];
     char storage_base_path[HTTP_SERVER_PATH_MAX];
     http_server_services_t services;
@@ -62,6 +64,29 @@ bool http_server_build_child_relative_path(const char *base_path,
                                            char *out_path,
                                            size_t out_path_size);
 
+typedef enum {
+    HTTP_GUARD_CONSOLE = 0,   /* LAN only, password protected */
+    HTTP_GUARD_PORTAL,        /* AP only, Wi-Fi provisioning */
+    HTTP_GUARD_SETUP,         /* LAN only, available until console password is set */
+    HTTP_GUARD_ASSET,         /* AP portal or password protected console UI */
+    HTTP_GUARD_PUBLIC,        /* no checks */
+} http_guard_class_t;
+
+esp_err_t http_server_register_guarded_uri(httpd_handle_t server,
+                                           const httpd_uri_t *uri,
+                                           http_guard_class_t guard);
+bool http_server_request_is_ap(httpd_req_t *req);
+bool http_server_console_ready(void);
+bool http_server_console_authorized(httpd_req_t *req);
+bool http_server_secure(void);
+void http_server_set_console_cookie(httpd_req_t *req, const char *password);
+esp_err_t http_server_send_portal_page(httpd_req_t *req);
+esp_err_t http_server_send_setup_page(httpd_req_t *req);
+
+esp_err_t http_server_register_portal_routes(httpd_handle_t server);
+esp_err_t http_server_register_setup_routes(httpd_handle_t server);
+esp_err_t http_server_register_console_routes(httpd_handle_t server);
+
 esp_err_t http_server_register_assets_routes(httpd_handle_t server);
 esp_err_t http_server_register_capabilities_routes(httpd_handle_t server);
 esp_err_t http_server_register_lua_modules_routes(httpd_handle_t server);
@@ -81,3 +106,4 @@ esp_err_t http_server_webim_send_session(httpd_req_t *req);
 esp_err_t http_server_webim_error(httpd_req_t *req, esp_err_t err);
 
 void http_server_webim_stop(void);
+void http_server_webim_clear_server(void);

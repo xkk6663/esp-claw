@@ -30,7 +30,7 @@ export const BasicPage: Component<{ onRestartRequest: () => void }> = (props) =>
       wifi_password: config.wifi_password ?? '',
       ap_ssid: config.ap_ssid ?? '',
       ap_password: config.ap_password ?? '',
-      ap_behavior: config.ap_behavior ?? 'keep',
+      ap_behavior: 'close_on_sta',
       time_timezone: config.time_timezone ?? '',
     }),
     fromForm: (form) => ({
@@ -156,7 +156,6 @@ export const BasicPage: Component<{ onRestartRequest: () => void }> = (props) =>
               value={tab.form.ap_behavior}
               onInput={(event) => tab.setForm('ap_behavior', event.currentTarget.value)}
             >
-              <option value="keep">{t('apBehaviorKeep') as string}</option>
               <option value="close_on_sta">{t('apBehaviorCloseOnSta') as string}</option>
             </SelectInput>
           </div>

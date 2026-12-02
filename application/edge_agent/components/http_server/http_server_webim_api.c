@@ -74,15 +74,21 @@ void http_server_webim_ws_fd_remove(int fd)
     xSemaphoreGive(ctx->webim_lock);
 }
 
-void http_server_webim_stop(void)
+void http_server_webim_clear_server(void)
 {
-    claw_session_mgr_set_change_callback(NULL, NULL);
     http_server_ctx_t *ctx = http_server_ctx();
     if (!ctx->webim_lock) return;
     xSemaphoreTake(ctx->webim_lock, portMAX_DELAY);
     ctx->webim_server = NULL;
+    ctx->webim_work_count = 0;
     for (size_t i = 0; i < WEBIM_WS_CLIENTS; i++) ctx->webim_clients[i].fd = -1;
     xSemaphoreGive(ctx->webim_lock);
+}
+
+void http_server_webim_stop(void)
+{
+    claw_session_mgr_set_change_callback(NULL, NULL);
+    http_server_webim_clear_server();
 }
 
 esp_err_t http_server_webim_bind_im(void)
@@ -154,7 +160,7 @@ esp_err_t http_server_register_webim_routes(httpd_handle_t server)
         {.uri = "/ws/webim", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true},
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
-        esp_err_t err = httpd_register_uri_handler(server, &routes[i]);
+        esp_err_t err = http_server_register_guarded_uri(server, &routes[i], HTTP_GUARD_CONSOLE);
         if (err != ESP_OK) return err;
     }
     return ESP_OK;

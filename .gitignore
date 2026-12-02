@@ -3,6 +3,17 @@ build/
 tmp/
 releases/
 
+# Font generation intermediates
+tools/font_full/.build/
+
+# Local logs / serial captures
+logs/
+serial_cli.log
+
+# Legacy SC-only font, superseded by esp-claw-cjk-regular.ttf. Kept locally
+# for old SD cards, but not distributed (7 MB, fully covered by the new font).
+assets/fonts/NotoSansSC-CJK.ttf
+
 # ESP-IDF
 sdkconfig
 sdkconfig.old
@@ -22,6 +33,17 @@ managed_components/
 
 # Environment
 .env
+.env.*
+*.pem
+
+# Local secrets (never commit; see secrets/README.md)
+secrets/secrets.local.json
+secrets/*.local.json
+secrets/*.local
+secrets/*.local.md
+secrets/tls/
+secrets/local/*
+
 # Cache / Compiled
 .cache
 *.pyc
@@ -48,3 +70,5 @@ pages/simulator/dist
 pages/simulator/*.log
 pages/simulator/public/runtime/*
 !pages/simulator/public/runtime/.gitkeep
+
+sdkconfig.bak*

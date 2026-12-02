@@ -100,6 +100,9 @@ dependencies:
       - if: $CONFIG{APP_CLAW_CAP_WEB_SEARCH} == True
     path: ../../claw_capabilities/cap_web_search
 
+  cap_wifi_control:
+    path: ../../claw_capabilities/cap_wifi_control
+
   claw_cap:
     path: ../../claw_modules/claw_cap
 

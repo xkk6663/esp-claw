@@ -1,0 +1,12 @@
+idf_component_register(
+    SRCS
+        "src/cap_wifi_control.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        claw_cap
+        wifi_manager
+        espressif__cjson
+    PRIV_REQUIRES
+        esp_wifi
+)

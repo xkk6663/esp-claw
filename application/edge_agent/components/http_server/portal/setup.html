@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ESP-Claw 中控台初始化</title>
+<style>
+:root{color-scheme:light;--bg:#f4f6f8;--card:#fff;--text:#17202a;--muted:#6b7785;--line:#e3e8ee;--accent:#0b7a6f;--accent-2:#0e9184;--danger:#c0392b}
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(180deg,#e8f3f1 0,#f4f6f8 240px);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--text);min-height:100vh}
+.page{max-width:520px;margin:0 auto;padding:32px 18px 48px}
+.badge{display:inline-block;font-size:12px;padding:5px 10px;border-radius:999px;background:#e4f6f2;color:var(--accent);font-weight:600;letter-spacing:.4px}
+h1{font-size:25px;margin:14px 0 8px}
+.lead{color:var(--muted);font-size:14px;line-height:1.7;margin:0 0 22px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:0 8px 24px rgba(23,32,42,.06)}
+label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}
+input{width:100%;font:inherit;padding:12px 13px;border:1px solid var(--line);border-radius:10px;background:#fbfcfd;outline:none}
+input:focus{border-color:var(--accent);background:#fff;box-shadow:0 0 0 3px rgba(11,122,111,.12)}
+button{width:100%;font:inherit;border:0;border-radius:10px;padding:12px 16px;cursor:pointer;background:var(--accent);color:#fff;font-weight:700;margin-top:20px;transition:.15s}
+button:hover{background:var(--accent-2)}
+button:disabled{opacity:.55;cursor:default}
+.msg{font-size:13px;margin-top:12px;min-height:18px;line-height:1.5}
+.msg.ok{color:var(--accent)}
+.msg.err{color:var(--danger)}
+.note{margin-top:20px;padding:14px 16px;border-radius:12px;background:#f7faf9;border:1px solid #e6efec;color:var(--muted);font-size:13px;line-height:1.75}
+.note strong{color:var(--text)}
+ul{margin:8px 0 0;padding-left:18px}
+li{margin:4px 0}
+</style>
+</head>
+<body>
+<div class="page">
+  <span class="badge">首次使用</span>
+  <h1>设置中控台密码</h1>
+  <p class="lead">设备已接入局域网，但还没有人设置管理密码。先设置一个密码，之后才能打开中控台、修改 API 密钥或管理端点配置。</p>
+
+  <div class="card">
+    <label for="password">中控台密码（至少 8 位）</label>
+    <input id="password" type="password" maxlength="63" autocomplete="new-password" placeholder="建议使用字母、数字和符号组合">
+    <label for="confirm">再输入一次</label>
+    <input id="confirm" type="password" maxlength="63" autocomplete="new-password" placeholder="确认密码">
+    <button id="submit" type="button">设置并进入中控台</button>
+    <div id="msg" class="msg"></div>
+  </div>
+
+  <div class="note">
+    <strong>说明</strong>
+    <ul>
+      <li>密码只保存在设备本地，不会写入仓库或上传云端。</li>
+      <li>中控台使用浏览器自带的 HTTP Basic 认证，打开时会要求输入用户名 <strong>admin</strong> 和刚设置的密码。</li>
+      <li>设置后此页面会自动关闭入口；如需更换密码，可清除设备配置后重设，或通过局域网重新烧录/注入配置。</li>
+    </ul>
+  </div>
+</div>
+<script>
+(function () {
+  var password = document.getElementById('password');
+  var confirm = document.getElementById('confirm');
+  var button = document.getElementById('submit');
+  var msg = document.getElementById('msg');
+
+  function setMsg(text, kind) {
+    msg.textContent = text || '';
+    msg.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  function submit() {
+    var value = password.value;
+    if (value.length < 8) { setMsg('密码至少需要 8 位。', 'err'); return; }
+    if (value !== confirm.value) { setMsg('两次输入的密码不一致。', 'err'); return; }
+    button.disabled = true;
+    setMsg('正在保存…');
+    fetch('/api/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: value })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (res) {
+        if (!res.data.ok) throw new Error(res.data.error || ('HTTP ' + res.status));
+        setMsg('已设置。正在打开登录框…', 'ok');
+        setTimeout(function () {
+          window.location.href = '/';
+        }, 700);
+      })
+      .catch(function (err) {
+        setMsg('设置失败：' + err.message, 'err');
+        button.disabled = false;
+      });
+  }
+
+  button.addEventListener('click', submit);
+  confirm.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
+})();
+</script>
+</body>
+</html>

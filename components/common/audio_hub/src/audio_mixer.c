@@ -32,7 +32,7 @@ static const char *TAG = "audio_mixer";
 #define AUDIO_MIXER_TASK_STACK        4096
 #define AUDIO_MIXER_TRACK_ROLE_COUNT  2
 #define AUDIO_MIXER_CODEC_DEVICE_NAME "audio_dac"
-#define AUDIO_MIXER_RING_FRAMES       8
+#define AUDIO_MIXER_RING_FRAMES       64
 /* Cap on how long a producer will block if the mixer task stalls. */
 #define AUDIO_MIXER_WRITE_TIMEOUT_MS  500
 #define AUDIO_MIXER_IO_RETRY_MS        5

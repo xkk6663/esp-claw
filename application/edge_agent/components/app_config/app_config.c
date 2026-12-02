@@ -1,4 +1,4 @@
-/*
+﻿/*
  * SPDX-FileCopyrightText: 2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
@@ -61,6 +61,18 @@ typedef struct {
 #define APP_DEFAULT_ENABLED_CAP_GROUPS       ""
 #define APP_DEFAULT_LLM_VISIBLE_CAP_GROUPS   ""
 #define APP_DEFAULT_ENABLED_LUA_MODULES      ""
+#define APP_DEFAULT_ASR_ENABLED              "1"
+#define APP_DEFAULT_ASR_API_KEY              ""
+#define APP_DEFAULT_ASR_BASE_URL             "https://api.siliconflow.cn/v1"
+#define APP_DEFAULT_ASR_MODEL                "FunAudioLLM/SenseVoiceSmall"
+#define APP_DEFAULT_ASR_LANGUAGE             "zh"
+#define APP_DEFAULT_TTS_ENABLED              "1"
+#define APP_DEFAULT_TTS_API_KEY              ""
+#define APP_DEFAULT_TTS_BASE_URL             "https://dashscope.aliyuncs.com"
+#define APP_DEFAULT_TTS_MODEL                "qwen-audio-3.1-tts-flash"
+#define APP_DEFAULT_TTS_VOICE                ""
+#define APP_DEFAULT_TTS_FORMAT               "mp3"
+#define APP_DEFAULT_TTS_SAMPLE_RATE          "24000"
 #define APP_DEFAULT_TIME_TIMEZONE            "CST-8"
 
 static const app_config_field_t s_fields[] = {
@@ -68,7 +80,8 @@ static const app_config_field_t s_fields[] = {
     APP_CONFIG_FIELD(wifi_password, "wifi_password", APP_WIFI_PASSWORD),
     APP_CONFIG_FIELD(ap_ssid, "ap_ssid", ""),
     APP_CONFIG_FIELD(ap_password, "ap_password", ""),
-    APP_CONFIG_FIELD(ap_behavior, "ap_behavior", "keep"),
+    APP_CONFIG_FIELD(ap_behavior, "ap_behavior", "close_on_sta"),
+    APP_CONFIG_FIELD(console_password, "console_pwd", ""),
     APP_CONFIG_FIELD(llm_api_key, "llm_api_key", APP_DEFAULT_LLM_API_KEY),
     APP_CONFIG_FIELD(llm_backend_type, "llm_backend", APP_DEFAULT_LLM_BACKEND_TYPE),
     APP_CONFIG_FIELD(llm_endpoint_provider, "llm_endpoint", APP_DEFAULT_LLM_ENDPOINT_PROVIDER),
@@ -101,6 +114,18 @@ static const app_config_field_t s_fields[] = {
     APP_CONFIG_FIELD(enabled_cap_groups, "en_cap_groups", APP_DEFAULT_ENABLED_CAP_GROUPS),
     APP_CONFIG_FIELD(llm_visible_cap_groups, "vis_cap_groups", APP_DEFAULT_LLM_VISIBLE_CAP_GROUPS),
     APP_CONFIG_FIELD(enabled_lua_modules, "en_lua_mods", APP_DEFAULT_ENABLED_LUA_MODULES),
+    APP_CONFIG_FIELD(asr_enabled, "asr_enabled", APP_DEFAULT_ASR_ENABLED),
+    APP_CONFIG_FIELD(asr_api_key, "asr_api_key", APP_DEFAULT_ASR_API_KEY),
+    APP_CONFIG_FIELD(asr_base_url, "asr_base_url", APP_DEFAULT_ASR_BASE_URL),
+    APP_CONFIG_FIELD(asr_model, "asr_model", APP_DEFAULT_ASR_MODEL),
+    APP_CONFIG_FIELD(asr_language, "asr_language", APP_DEFAULT_ASR_LANGUAGE),
+    APP_CONFIG_FIELD(tts_enabled, "tts_enabled", APP_DEFAULT_TTS_ENABLED),
+    APP_CONFIG_FIELD(tts_api_key, "tts_api_key", APP_DEFAULT_TTS_API_KEY),
+    APP_CONFIG_FIELD(tts_base_url, "tts_base_url", APP_DEFAULT_TTS_BASE_URL),
+    APP_CONFIG_FIELD(tts_model, "tts_model", APP_DEFAULT_TTS_MODEL),
+    APP_CONFIG_FIELD(tts_voice, "tts_voice", APP_DEFAULT_TTS_VOICE),
+    APP_CONFIG_FIELD(tts_format, "tts_format", APP_DEFAULT_TTS_FORMAT),
+    APP_CONFIG_FIELD(tts_sample_rate, "tts_rate", APP_DEFAULT_TTS_SAMPLE_RATE),
     APP_CONFIG_FIELD(time_timezone, "time_timezone", APP_DEFAULT_TIME_TIMEZONE),
 };
 
@@ -211,6 +236,15 @@ esp_err_t app_config_load(app_config_t *config)
         if (err != ESP_OK) {
             return err;
         }
+    }
+
+    /*
+     * The provisioning AP is a plain-HTTP bootstrap interface. Keeping it alive
+     * after STA connects would expose port 80 only, but the LAN console would
+     * never start; normalize old "keep" settings to close-on-STA.
+     */
+    if (strcmp(config->ap_behavior, "keep") == 0) {
+        strlcpy(config->ap_behavior, "close_on_sta", sizeof(config->ap_behavior));
     }
 
     // Preserve the legacy provider when upgrading settings without a selection.

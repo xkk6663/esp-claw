@@ -642,7 +642,13 @@ local function run()
     lvgl.init()
     owned = true
     load_settings()
-    assert(not worker_active(), "App Store worker is still running; retry shortly")
+    -- A forced MODE exit may leave the previous catalog worker running.
+    -- Ask it to stop, but still open the UI; refresh will report busy if it
+    -- is still unwinding instead of refusing to launch the whole store.
+    if worker_active() then
+        pcall(thread.stop, job, 1200)
+    end
+    task, closing = nil, false
     for _, path in ipairs({ root .. "/cache", cache }) do if not storage.exists(path) then storage.mkdir(path) end end
     while thread.sync.queue_recv(queue, 0) do end
     thread.sync.queue_delete(queue)
@@ -667,7 +673,12 @@ local function run()
         ticks = ticks + 1
         if ticks % 8 == 0 then
             while true do
-                local message = thread.sync.queue_recv(queue, 0)
+                local message, qerr = thread.sync.queue_recv(queue, 0)
+                if qerr == "stopped" then
+                    running = false
+                    closing = true
+                    break
+                end
                 if not message then break end
                 local payload = json.decode(message)
                 if not closing then notice, percent = payload.text, payload.value end
@@ -686,7 +697,8 @@ local function run()
 end
 
 local ok, err = xpcall(run, debug.traceback)
-if task then pcall(storage.write_file, cache .. "/cancel", "1") end
+if task or closing then pcall(storage.write_file, cache .. "/cancel", "1") end
+if closing and worker_active() then pcall(thread.stop, job, 1200) end
 if owned then lvgl.deinit() end
 if not worker_active() then
     pcall(function()

@@ -55,7 +55,9 @@ end
 
 local function fetch(path, target, limit)
     cancelled()
-    local request = { url = a.server .. path, method = "GET", timeout_ms = 20000 }
+    -- Keep a failed catalog/network request short enough that MODE exit and
+    -- the task panel can stop the worker promptly.
+    local request = { url = a.server .. path, method = "GET", timeout_ms = target and 10000 or 5000 }
     if target then request.save_path, request.max_file_bytes = target, limit or 10 * 1024 * 1024
     else request.max_body_bytes = 60000 end
     local out = call("http_request", request)

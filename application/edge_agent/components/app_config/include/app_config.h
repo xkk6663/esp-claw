@@ -25,6 +25,7 @@ typedef struct {
     char ap_ssid[APP_CONFIG_STR_LEN];
     char ap_password[APP_CONFIG_STR_LEN];
     char ap_behavior[16];
+    char console_password[64];
     char llm_api_key[APP_CONFIG_STR_LEN];
     char llm_backend_type[32];
     char llm_endpoint_provider[32];
@@ -57,6 +58,18 @@ typedef struct {
     char enabled_cap_groups[APP_CONFIG_STR_LEN];
     char llm_visible_cap_groups[APP_CONFIG_STR_LEN];
     char enabled_lua_modules[APP_CONFIG_STR_LEN];
+    char asr_enabled[8];
+    char asr_api_key[APP_CONFIG_STR_LEN];
+    char asr_base_url[APP_CONFIG_STR_LEN];
+    char asr_model[64];
+    char asr_language[16];
+    char tts_enabled[8];
+    char tts_api_key[APP_CONFIG_STR_LEN];
+    char tts_base_url[APP_CONFIG_STR_LEN];
+    char tts_model[64];
+    char tts_voice[APP_CONFIG_STR_LEN];
+    char tts_format[16];
+    char tts_sample_rate[16];
     char time_timezone[APP_CONFIG_TIMEZONE_LEN];
 } app_config_t;
 

@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 
 #include "app_registry.h"
+#include "claw_paths.h"
 #include "esp_check.h"
 #include "esp_jpeg_dec.h"
 #include "esp_log.h"
@@ -20,6 +21,23 @@
 #define SYSTEM_UI_LAUNCHER_DEFAULT_COLS 3
 #define SYSTEM_UI_LAUNCHER_MAX_ICON_FILE_SIZE (256 * 1024)
 #define SYSTEM_UI_LAUNCHER_TITLE_PAD_X 2
+#define SYSTEM_UI_LAUNCHER_ORDER_FILE "apps/.launcher_order"
+#define SYSTEM_UI_LAUNCHER_MAX_ORDER_ENTRIES 32
+#define SYSTEM_UI_LAUNCHER_EDIT_BAR_W 236
+#define SYSTEM_UI_LAUNCHER_EDIT_BAR_H 46
+#define SYSTEM_UI_LAUNCHER_TOAST_MS 1600
+#define SYSTEM_UI_LAUNCHER_CONFIRM_W 260
+#define SYSTEM_UI_LAUNCHER_CONFIRM_H 132
+
+typedef struct {
+    char id[SYSTEM_UI_LAUNCHER_ID_LEN];
+    int order;
+} system_ui_launcher_order_entry_t;
+
+typedef struct {
+    size_t count;
+    system_ui_launcher_order_entry_t entries[SYSTEM_UI_LAUNCHER_MAX_ORDER_ENTRIES];
+} system_ui_launcher_order_map_t;
 
 static const int32_t s_launcher_min_icon_side = 48;
 static const int32_t s_launcher_max_icon_side = 96;
@@ -54,6 +72,78 @@ static void system_ui_launcher_ensure_page_count(void)
     if (tiles_per_page > 0) {
         s_ui.launcher_page_count = (s_ui.launcher_app_count + tiles_per_page - 1) / tiles_per_page;
     }
+}
+
+static void system_ui_launcher_resort_apps(void);
+
+static esp_err_t system_ui_launcher_order_path(char *out, size_t out_size)
+{
+    return claw_paths_join(CLAW_PATH_DATA, SYSTEM_UI_LAUNCHER_ORDER_FILE, out, out_size);
+}
+
+static void system_ui_launcher_load_order_map(system_ui_launcher_order_map_t *map)
+{
+    char path[SYSTEM_UI_PATH_MAX];
+    FILE *file = NULL;
+    char id[SYSTEM_UI_LAUNCHER_ID_LEN];
+    int order = 0;
+
+    memset(map, 0, sizeof(*map));
+    if (system_ui_launcher_order_path(path, sizeof(path)) != ESP_OK) {
+        return;
+    }
+    file = fopen(path, "r");
+    if (!file) {
+        return;
+    }
+    while (map->count < SYSTEM_UI_LAUNCHER_MAX_ORDER_ENTRIES &&
+           fscanf(file, "%63s %d", id, &order) == 2) {
+        strlcpy(map->entries[map->count].id, id, sizeof(map->entries[map->count].id));
+        map->entries[map->count].order = order;
+        map->count++;
+    }
+    fclose(file);
+}
+
+static int system_ui_launcher_order_override(const system_ui_launcher_order_map_t *map, const char *id)
+{
+    if (!map || map->count == 0) {
+        return -1;
+    }
+    for (size_t i = 0; i < map->count; i++) {
+        if (strcmp(map->entries[i].id, id) == 0) {
+            return map->entries[i].order;
+        }
+    }
+    return -1;
+}
+
+static void system_ui_launcher_normalize_orders(void)
+{
+    int order = 0;
+    for (system_ui_launcher_app_t *app = s_ui.launcher_apps; app; app = app->next) {
+        app->order = order++;
+    }
+}
+
+static esp_err_t system_ui_launcher_save_order(void)
+{
+    char path[SYSTEM_UI_PATH_MAX];
+    FILE *file = NULL;
+    int order = 0;
+
+    ESP_RETURN_ON_ERROR(system_ui_launcher_order_path(path, sizeof(path)),
+                        SYSTEM_UI_TAG, "launcher order path failed");
+    file = fopen(path, "w");
+    if (!file) {
+        ESP_LOGW(SYSTEM_UI_TAG, "open launcher order file failed: %s", path);
+        return ESP_FAIL;
+    }
+    for (system_ui_launcher_app_t *app = s_ui.launcher_apps; app; app = app->next) {
+        fprintf(file, "%s %d\n", app->id, order++);
+    }
+    fclose(file);
+    return ESP_OK;
 }
 
 static esp_err_t system_ui_launcher_read_binary_file(const char *path, uint8_t **out, size_t *out_size)
@@ -325,12 +415,26 @@ static void system_ui_launcher_insert_app_sorted(system_ui_launcher_app_t *app)
     s_ui.launcher_app_count++;
 }
 
+static void system_ui_launcher_resort_apps(void)
+{
+    system_ui_launcher_app_t *pending = s_ui.launcher_apps;
+
+    s_ui.launcher_apps = NULL;
+    s_ui.launcher_app_count = 0;
+    while (pending) {
+        system_ui_launcher_app_t *next = pending->next;
+        pending->next = NULL;
+        system_ui_launcher_insert_app_sorted(pending);
+        pending = next;
+    }
+}
+
 static esp_err_t system_ui_launcher_add_entry(const app_registry_entry_t *entry, void *user_ctx)
 {
     system_ui_launcher_app_t *app = NULL;
+    const system_ui_launcher_order_map_t *order_map = (const system_ui_launcher_order_map_t *)user_ctx;
     const char *title;
-
-    (void)user_ctx;
+    int order_override;
 
     if (!entry || !entry->visible) {
         return ESP_OK;
@@ -359,6 +463,14 @@ static esp_err_t system_ui_launcher_add_entry(const app_registry_entry_t *entry,
         return ESP_OK;
     }
     app->order = entry->order;
+    app->readonly = entry->manage_mode == APP_REGISTRY_MANAGE_MODE_READONLY;
+    order_override = system_ui_launcher_order_override(order_map, entry->app_id);
+    if (order_override >= 0) {
+        app->order = order_override;
+    } else if (order_map && order_map->count > 0) {
+        /* Newly installed apps go after the user's saved order. */
+        app->order = 1000 + entry->order;
+    }
     if (entry->args_json && strlcpy(app->args_json, entry->args_json, sizeof(app->args_json)) >= sizeof(app->args_json)) {
         ESP_LOGW(SYSTEM_UI_TAG, "skip launcher app with long args: id=%s", entry->app_id);
         free(app);
@@ -378,19 +490,29 @@ static esp_err_t system_ui_launcher_add_entry(const app_registry_entry_t *entry,
 esp_err_t system_ui_launcher_load_locked(void)
 {
     esp_err_t ret;
+    system_ui_launcher_order_map_t *order_map = NULL;
 
     system_ui_launcher_unload_icons();
     s_ui.launcher_page_count = 0;
     system_ui_launcher_set_default_layout();
 
-    ret = app_registry_foreach(system_ui_launcher_add_entry, NULL);
+    order_map = calloc(1, sizeof(*order_map));
+    if (order_map) {
+        system_ui_launcher_load_order_map(order_map);
+    }
+
+    ret = app_registry_foreach(system_ui_launcher_add_entry, order_map);
     if (ret == ESP_ERR_INVALID_STATE) {
         ESP_LOGI(SYSTEM_UI_TAG, "launcher registry not ready");
+        free(order_map);
         system_ui_launcher_ensure_page_count();
         return ESP_OK;
     }
+    free(order_map);
     ESP_RETURN_ON_ERROR(ret, SYSTEM_UI_TAG, "load launcher entries failed");
 
+    system_ui_launcher_resort_apps();
+    system_ui_launcher_normalize_orders();
     system_ui_launcher_ensure_page_count();
     ESP_LOGI(SYSTEM_UI_TAG, "loaded %u launcher apps in %u pages",
              (unsigned)s_ui.launcher_app_count, (unsigned)s_ui.launcher_page_count);
@@ -437,12 +559,8 @@ static system_ui_launcher_grid_t system_ui_launcher_compute_grid(int32_t width, 
     };
 }
 
-static void system_ui_launcher_app_event_cb(lv_event_t *event)
+static void system_ui_launcher_post_launch_event(const system_ui_launcher_app_t *app, TickType_t timeout)
 {
-    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
-        return;
-    }
-    system_ui_launcher_app_t *app = (system_ui_launcher_app_t *)lv_event_get_user_data(event);
     if (!app) {
         return;
     }
@@ -455,7 +573,576 @@ static void system_ui_launcher_app_event_cb(lv_event_t *event)
     strlcpy(work_event.launcher_title, app->title, sizeof(work_event.launcher_title));
     strlcpy(work_event.launcher_action, app->action, sizeof(work_event.launcher_action));
     strlcpy(work_event.launcher_args_json, app->args_json, sizeof(work_event.launcher_args_json));
-    (void)system_ui_post_work_event(&work_event, 0);
+    if (system_ui_post_work_event(&work_event, timeout) != ESP_OK) {
+        ESP_LOGW(SYSTEM_UI_TAG, "launcher launch event queue full: %s", app->id);
+    }
+}
+
+static void system_ui_launcher_app_event_cb(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+    system_ui_launcher_app_t *app = (system_ui_launcher_app_t *)lv_event_get_user_data(event);
+    system_ui_launcher_post_launch_event(app, 0);
+}
+
+static size_t system_ui_launcher_app_index(const system_ui_launcher_app_t *target)
+{
+    size_t index = 0;
+
+    for (const system_ui_launcher_app_t *app = s_ui.launcher_apps; app; app = app->next, index++) {
+        if (app == target) {
+            return index;
+        }
+    }
+    return SIZE_MAX;
+}
+
+static void system_ui_launcher_rebuild_links(system_ui_launcher_app_t **apps, size_t count)
+{
+    s_ui.launcher_apps = count > 0 ? apps[0] : NULL;
+    s_ui.launcher_app_count = count;
+    for (size_t i = 0; i < count; i++) {
+        apps[i]->next = (i + 1 < count) ? apps[i + 1] : NULL;
+    }
+}
+
+static void system_ui_launcher_move_app(system_ui_launcher_app_t *app, size_t target_index)
+{
+    system_ui_launcher_app_t *apps[SYSTEM_UI_LAUNCHER_MAX_APPS + 1];
+    size_t count = 0;
+
+    if (!app) {
+        return;
+    }
+    for (system_ui_launcher_app_t *item = s_ui.launcher_apps; item; item = item->next) {
+        if (item != app) {
+            apps[count++] = item;
+        }
+    }
+    if (target_index > count) {
+        target_index = count;
+    }
+    for (size_t i = count; i > target_index; i--) {
+        apps[i] = apps[i - 1];
+    }
+    apps[target_index] = app;
+    count++;
+    system_ui_launcher_rebuild_links(apps, count);
+    system_ui_launcher_normalize_orders();
+}
+
+static void system_ui_launcher_remove_app(system_ui_launcher_app_t *app)
+{
+    system_ui_launcher_app_t *apps[SYSTEM_UI_LAUNCHER_MAX_APPS];
+    size_t count = 0;
+
+    if (!app) {
+        return;
+    }
+    for (system_ui_launcher_app_t *item = s_ui.launcher_apps; item; item = item->next) {
+        if (item != app) {
+            apps[count++] = item;
+        }
+    }
+    system_ui_launcher_rebuild_links(apps, count);
+    system_ui_launcher_unload_app_icon(app);
+    free(app);
+    system_ui_launcher_normalize_orders();
+}
+
+static void system_ui_launcher_request_reload(size_t page)
+{
+    system_ui_work_event_t event = {
+        .type = SYSTEM_UI_WORK_EVENT_RELOAD_HOME,
+        .generation = s_ui.generation,
+    };
+    s_ui.launcher_reload_page = page;
+    if (system_ui_post_work_event(&event, 0) != ESP_OK) {
+        ESP_LOGW(SYSTEM_UI_TAG, "launcher reload event queue full");
+    }
+}
+
+static void system_ui_launcher_edit_bar_delete(void)
+{
+    if (s_ui.launcher_edit_bar && lv_obj_is_valid(s_ui.launcher_edit_bar)) {
+        lv_obj_delete(s_ui.launcher_edit_bar);
+    }
+    s_ui.launcher_edit_bar = NULL;
+    s_ui.launcher_edit_bar_tile = NULL;
+}
+
+static void system_ui_launcher_confirm_delete(void)
+{
+    if (s_ui.launcher_confirm && lv_obj_is_valid(s_ui.launcher_confirm)) {
+        lv_obj_delete(s_ui.launcher_confirm);
+    }
+    s_ui.launcher_confirm = NULL;
+}
+
+static void system_ui_launcher_toast_timer_cb(lv_timer_t *timer)
+{
+    if (s_ui.launcher_toast && lv_obj_is_valid(s_ui.launcher_toast)) {
+        lv_obj_delete(s_ui.launcher_toast);
+    }
+    s_ui.launcher_toast = NULL;
+    s_ui.launcher_toast_timer = NULL;
+    lv_timer_delete(timer);
+}
+
+static void system_ui_launcher_toast(const char *text)
+{
+    lv_obj_t *tile = s_ui.launcher_first_tile;
+    lv_obj_t *label = NULL;
+
+    if (!s_ui.launcher_selected_card || !lv_obj_is_valid(s_ui.launcher_selected_card)) {
+        return;
+    }
+    tile = lv_obj_get_parent(s_ui.launcher_selected_card);
+    if (!tile) {
+        return;
+    }
+    if (s_ui.launcher_toast && lv_obj_is_valid(s_ui.launcher_toast)) {
+        lv_obj_delete(s_ui.launcher_toast);
+    }
+    s_ui.launcher_toast = NULL;
+    if (s_ui.launcher_toast_timer) {
+        lv_timer_delete(s_ui.launcher_toast_timer);
+        s_ui.launcher_toast_timer = NULL;
+    }
+
+    label = lv_label_create(tile);
+    if (!label) {
+        return;
+    }
+    lv_label_set_text(label, text ? text : "");
+    lv_obj_set_style_bg_color(label, system_ui_color(SYSTEM_UI_COLOR_PANEL), 0);
+    lv_obj_set_style_bg_opa(label, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(label, system_ui_color(SYSTEM_UI_COLOR_LINE), 0);
+    lv_obj_set_style_border_width(label, 1, 0);
+    lv_obj_set_style_radius(label, 12, 0);
+    lv_obj_set_style_pad_hor(label, 14, 0);
+    lv_obj_set_style_pad_ver(label, 8, 0);
+    lv_obj_set_style_text_color(label, system_ui_color(SYSTEM_UI_COLOR_TEXT), 0);
+    system_ui_apply_font(label);
+    lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, -70);
+    s_ui.launcher_toast = label;
+    s_ui.launcher_toast_timer =
+        lv_timer_create(system_ui_launcher_toast_timer_cb, SYSTEM_UI_LAUNCHER_TOAST_MS, NULL);
+}
+
+static void system_ui_launcher_select_card(system_ui_launcher_app_t *app, lv_obj_t *card)
+{
+    if (s_ui.launcher_selected_card && lv_obj_is_valid(s_ui.launcher_selected_card) &&
+            s_ui.launcher_selected_card != card) {
+        lv_obj_set_style_border_width(s_ui.launcher_selected_card, 0, 0);
+        lv_obj_set_style_bg_opa(s_ui.launcher_selected_card, LV_OPA_TRANSP, 0);
+    }
+    s_ui.launcher_selected = app;
+    s_ui.launcher_selected_card = card;
+    if (card) {
+        lv_obj_set_style_border_color(card, system_ui_color(SYSTEM_UI_COLOR_ACCENT), 0);
+        lv_obj_set_style_border_width(card, 2, 0);
+        lv_obj_set_style_bg_color(card, system_ui_color(SYSTEM_UI_COLOR_PANEL), 0);
+        lv_obj_set_style_bg_opa(card, LV_OPA_40, 0);
+    }
+}
+
+static void system_ui_launcher_confirm_cb(lv_event_t *event)
+{
+    lv_obj_t *button = lv_event_get_current_target(event);
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED || !s_ui.launcher_selected) {
+        return;
+    }
+    if (lv_obj_get_user_data(button) == (void *)1) {
+        system_ui_launcher_confirm_delete();
+        return;
+    }
+
+    system_ui_launcher_app_t *app = s_ui.launcher_selected;
+    size_t tiles_per_page = system_ui_launcher_tiles_per_page();
+    size_t index = system_ui_launcher_app_index(app);
+    size_t page = (tiles_per_page > 0 && index != SIZE_MAX) ? index / tiles_per_page : 0;
+
+    if (app->readonly) {
+        system_ui_launcher_confirm_delete();
+        system_ui_launcher_toast("系统应用不可删除");
+        return;
+    }
+
+    system_ui_launcher_confirm_delete();
+    system_ui_launcher_edit_bar_delete();
+    s_ui.launcher_selected = NULL;
+    esp_err_t err = app_registry_remove(app->id);
+    if (err != ESP_OK) {
+        ESP_LOGW(SYSTEM_UI_TAG, "remove launcher app failed: id=%s err=%s", app->id, esp_err_to_name(err));
+        system_ui_launcher_toast(err == ESP_ERR_INVALID_STATE ? "系统应用不可删除" : "删除失败");
+        return;
+    }
+    s_ui.launcher_selected_card = NULL;
+    system_ui_launcher_remove_app(app);
+    (void)system_ui_launcher_save_order();
+    system_ui_launcher_request_reload(page);
+}
+
+static void system_ui_launcher_show_delete_confirm(system_ui_launcher_app_t *app)
+{
+    lv_obj_t *tile = s_ui.launcher_selected_card ? lv_obj_get_parent(s_ui.launcher_selected_card) : NULL;
+    lv_obj_t *panel = NULL;
+    lv_obj_t *label = NULL;
+    lv_obj_t *button = NULL;
+    lv_obj_t *button_label = NULL;
+
+    if (!tile || !app) {
+        return;
+    }
+    system_ui_launcher_confirm_delete();
+
+    panel = lv_obj_create(tile);
+    if (!panel) {
+        return;
+    }
+    lv_obj_set_size(panel, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_pos(panel, 0, 0);
+    lv_obj_set_style_bg_color(panel, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_60, 0);
+    lv_obj_set_style_border_width(panel, 0, 0);
+    lv_obj_set_style_pad_all(panel, 0, 0);
+    lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(panel, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_move_foreground(panel);
+
+    lv_obj_t *box = lv_obj_create(panel);
+    if (!box) {
+        lv_obj_delete(panel);
+        return;
+    }
+    lv_obj_set_size(box, SYSTEM_UI_LAUNCHER_CONFIRM_W, SYSTEM_UI_LAUNCHER_CONFIRM_H);
+    lv_obj_center(box);
+    lv_obj_set_style_bg_color(box, system_ui_color(SYSTEM_UI_COLOR_PANEL), 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(box, system_ui_color(SYSTEM_UI_COLOR_LINE), 0);
+    lv_obj_set_style_border_width(box, 1, 0);
+    lv_obj_set_style_radius(box, 12, 0);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+
+    label = lv_label_create(box);
+    if (label) {
+        char text[96];
+        snprintf(text, sizeof(text), "删除 “%s”？", app->title);
+        lv_label_set_text(label, text);
+        lv_obj_set_style_text_color(label, system_ui_color(SYSTEM_UI_COLOR_TEXT), 0);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_width(label, SYSTEM_UI_LAUNCHER_CONFIRM_W - 32);
+        system_ui_apply_font(label);
+        lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 24);
+    }
+
+    button = lv_button_create(box);
+    if (button) {
+        lv_obj_set_size(button, 96, 34);
+        lv_obj_set_style_bg_color(button, system_ui_color(SYSTEM_UI_COLOR_SURFACE), 0);
+        lv_obj_set_style_border_color(button, system_ui_color(SYSTEM_UI_COLOR_LINE), 0);
+        lv_obj_set_style_border_width(button, 1, 0);
+        lv_obj_set_style_radius(button, 8, 0);
+        lv_obj_set_user_data(button, (void *)1);
+        lv_obj_align(button, LV_ALIGN_BOTTOM_LEFT, 18, -16);
+        lv_obj_add_event_cb(button, system_ui_launcher_confirm_cb, LV_EVENT_CLICKED, NULL);
+        button_label = lv_label_create(button);
+        if (button_label) {
+            lv_label_set_text(button_label, "取消");
+            lv_obj_set_style_text_color(button_label, system_ui_color(SYSTEM_UI_COLOR_TEXT), 0);
+            system_ui_apply_font(button_label);
+            lv_obj_center(button_label);
+        }
+    }
+
+    button = lv_button_create(box);
+    if (button) {
+        lv_obj_set_size(button, 96, 34);
+        lv_obj_set_style_bg_color(button, system_ui_color(SYSTEM_UI_COLOR_DANGER), 0);
+        lv_obj_set_style_border_width(button, 0, 0);
+        lv_obj_set_style_radius(button, 8, 0);
+        lv_obj_align(button, LV_ALIGN_BOTTOM_RIGHT, -18, -16);
+        lv_obj_add_event_cb(button, system_ui_launcher_confirm_cb, LV_EVENT_CLICKED, NULL);
+        button_label = lv_label_create(button);
+        if (button_label) {
+            lv_label_set_text(button_label, "删除");
+            lv_obj_set_style_text_color(button_label, lv_color_hex(0xffffff), 0);
+            system_ui_apply_font(button_label);
+            lv_obj_center(button_label);
+        }
+    }
+
+    s_ui.launcher_confirm = panel;
+}
+
+static void system_ui_launcher_exit_edit_mode(void)
+{
+    system_ui_launcher_confirm_delete();
+    system_ui_launcher_edit_bar_delete();
+    if (s_ui.launcher_selected_card && lv_obj_is_valid(s_ui.launcher_selected_card)) {
+        lv_obj_set_style_border_width(s_ui.launcher_selected_card, 0, 0);
+        lv_obj_set_style_bg_opa(s_ui.launcher_selected_card, LV_OPA_TRANSP, 0);
+    }
+    s_ui.launcher_edit_mode = false;
+    s_ui.launcher_dragging = false;
+    s_ui.launcher_drag_moved = false;
+    s_ui.launcher_selected = NULL;
+    s_ui.launcher_selected_card = NULL;
+    lv_obj_add_flag(s_ui.tileview, LV_OBJ_FLAG_SCROLLABLE);
+}
+
+static void system_ui_launcher_edit_button_cb(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+    if (lv_obj_get_user_data(lv_event_get_current_target(event)) == (void *)1) {
+        system_ui_launcher_exit_edit_mode();
+        return;
+    }
+    if (s_ui.launcher_selected) {
+        system_ui_launcher_show_delete_confirm(s_ui.launcher_selected);
+    }
+}
+
+static void system_ui_launcher_create_edit_bar(lv_obj_t *tile)
+{
+    lv_obj_t *bar = NULL;
+    lv_obj_t *label = NULL;
+    lv_obj_t *button = NULL;
+
+    if (!tile) {
+        return;
+    }
+    if (s_ui.launcher_edit_bar && lv_obj_is_valid(s_ui.launcher_edit_bar) &&
+            s_ui.launcher_edit_bar_tile == tile) {
+        return;
+    }
+    system_ui_launcher_edit_bar_delete();
+
+    bar = lv_obj_create(tile);
+    if (!bar) {
+        return;
+    }
+    lv_obj_set_size(bar, SYSTEM_UI_LAUNCHER_EDIT_BAR_W, SYSTEM_UI_LAUNCHER_EDIT_BAR_H);
+    lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, -10);
+    lv_obj_set_style_bg_color(bar, system_ui_color(SYSTEM_UI_COLOR_PANEL), 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(bar, system_ui_color(SYSTEM_UI_COLOR_LINE), 0);
+    lv_obj_set_style_border_width(bar, 1, 0);
+    lv_obj_set_style_radius(bar, SYSTEM_UI_LAUNCHER_EDIT_BAR_H / 2, 0);
+    lv_obj_set_style_pad_all(bar, 0, 0);
+    lv_obj_clear_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_move_foreground(bar);
+
+    label = lv_label_create(bar);
+    if (label) {
+        lv_label_set_text(label, "拖动排序");
+        lv_obj_set_style_text_color(label, system_ui_color(SYSTEM_UI_COLOR_MUTED), 0);
+        system_ui_apply_font(label);
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 16, 0);
+    }
+
+    button = lv_button_create(bar);
+    if (button) {
+        lv_obj_set_size(button, 72, 32);
+        lv_obj_set_style_bg_color(button, system_ui_color(SYSTEM_UI_COLOR_SURFACE), 0);
+        lv_obj_set_style_border_width(button, 0, 0);
+        lv_obj_set_style_radius(button, 8, 0);
+        lv_obj_align(button, LV_ALIGN_RIGHT_MID, -96, 0);
+        lv_obj_add_event_cb(button, system_ui_launcher_edit_button_cb, LV_EVENT_CLICKED, NULL);
+        label = lv_label_create(button);
+        if (label) {
+            lv_label_set_text(label, "删除");
+            lv_obj_set_style_text_color(label, system_ui_color(SYSTEM_UI_COLOR_DANGER), 0);
+            system_ui_apply_font(label);
+            lv_obj_center(label);
+        }
+    }
+
+    button = lv_button_create(bar);
+    if (button) {
+        lv_obj_set_size(button, 72, 32);
+        lv_obj_set_style_bg_color(button, system_ui_color(SYSTEM_UI_COLOR_ACCENT), 0);
+        lv_obj_set_style_border_width(button, 0, 0);
+        lv_obj_set_style_radius(button, 8, 0);
+        lv_obj_set_user_data(button, (void *)1);
+        lv_obj_align(button, LV_ALIGN_RIGHT_MID, -12, 0);
+        lv_obj_add_event_cb(button, system_ui_launcher_edit_button_cb, LV_EVENT_CLICKED, NULL);
+        label = lv_label_create(button);
+        if (label) {
+            lv_label_set_text(label, "完成");
+            lv_obj_set_style_text_color(label, lv_color_hex(0x0d0f14), 0);
+            system_ui_apply_font(label);
+            lv_obj_center(label);
+        }
+    }
+
+    s_ui.launcher_edit_bar = bar;
+    s_ui.launcher_edit_bar_tile = tile;
+}
+
+static void system_ui_launcher_enter_edit_mode(system_ui_launcher_app_t *app, lv_obj_t *card)
+{
+    if (!app || !card) {
+        return;
+    }
+    if (!s_ui.launcher_edit_mode) {
+        s_ui.launcher_edit_mode = true;
+    }
+    system_ui_launcher_select_card(app, card);
+    system_ui_launcher_create_edit_bar(lv_obj_get_parent(card));
+}
+
+static size_t system_ui_launcher_drop_index(lv_obj_t *card)
+{
+    system_ui_launcher_app_t *app = s_ui.launcher_selected;
+    size_t index = system_ui_launcher_app_index(app);
+    size_t tiles_per_page = system_ui_launcher_tiles_per_page();
+    size_t page_start;
+    size_t target;
+    lv_area_t card_area;
+    lv_area_t tile_area;
+    system_ui_launcher_grid_t grid;
+    int32_t center_x;
+    int32_t center_y;
+    int32_t col;
+    int32_t row;
+
+    if (index == SIZE_MAX || tiles_per_page == 0 || !card) {
+        return SIZE_MAX;
+    }
+    page_start = (index / tiles_per_page) * tiles_per_page;
+    grid = system_ui_launcher_compute_grid((int32_t)s_ui.width, (int32_t)s_ui.height);
+    lv_obj_get_coords(lv_obj_get_parent(card), &tile_area);
+    lv_obj_get_coords(card, &card_area);
+    center_x = (card_area.x1 + card_area.x2) / 2 - tile_area.x1;
+    center_y = (card_area.y1 + card_area.y2) / 2 - tile_area.y1;
+
+    col = (center_x - grid.x + grid.cell_w / 2) / (grid.cell_w + grid.gap);
+    row = (center_y - grid.y + grid.tile_h / 2) / (grid.tile_h + grid.gap);
+    if (col < 0) {
+        col = 0;
+    } else if (col >= grid.cols) {
+        col = grid.cols - 1;
+    }
+    if (row < 0) {
+        row = 0;
+    } else if (row >= s_ui.launcher_layout.rows) {
+        row = s_ui.launcher_layout.rows - 1;
+    }
+
+    target = page_start + (size_t)row * (size_t)grid.cols + (size_t)col;
+    if (target >= s_ui.launcher_app_count) {
+        target = s_ui.launcher_app_count - 1;
+    }
+    return target;
+}
+
+static void system_ui_launcher_position_card(lv_obj_t *card, const system_ui_launcher_grid_t *grid,
+                                             size_t tile_index)
+{
+    int32_t col = (int32_t)(tile_index % (size_t)grid->cols);
+    int32_t row = (int32_t)(tile_index / (size_t)grid->cols);
+
+    lv_obj_set_pos(card,
+                   grid->x + col * (grid->cell_w + grid->gap),
+                   grid->y + row * (grid->tile_h + grid->gap));
+}
+
+static void system_ui_launcher_card_event_cb(lv_event_t *event)
+{
+    lv_event_code_t code = lv_event_get_code(event);
+    lv_obj_t *card = lv_event_get_current_target(event);
+    system_ui_launcher_app_t *app = (system_ui_launcher_app_t *)lv_event_get_user_data(event);
+    lv_indev_t *indev = NULL;
+    lv_point_t point;
+    lv_area_t card_area;
+    lv_area_t tile_area;
+    int32_t x;
+    int32_t y;
+
+    if (!app || !card) {
+        return;
+    }
+
+    if (code == LV_EVENT_CLICKED) {
+        if (s_ui.launcher_edit_mode) {
+            system_ui_launcher_select_card(app, card);
+            return;
+        }
+        system_ui_launcher_post_launch_event(app, 0);
+        return;
+    }
+
+    if (code == LV_EVENT_LONG_PRESSED) {
+        system_ui_launcher_enter_edit_mode(app, card);
+        lv_obj_clear_flag(s_ui.tileview, LV_OBJ_FLAG_SCROLLABLE);
+        indev = lv_indev_active();
+        if (indev) {
+            lv_indev_get_point(indev, &point);
+            lv_obj_get_coords(card, &card_area);
+            s_ui.launcher_drag_offset_x = point.x - card_area.x1;
+            s_ui.launcher_drag_offset_y = point.y - card_area.y1;
+            s_ui.launcher_dragging = true;
+            s_ui.launcher_drag_moved = false;
+        }
+        return;
+    }
+
+    if (code == LV_EVENT_PRESSING && s_ui.launcher_edit_mode && s_ui.launcher_dragging &&
+            s_ui.launcher_selected_card == card) {
+        indev = lv_indev_active();
+        if (!indev) {
+            return;
+        }
+        lv_indev_get_point(indev, &point);
+        lv_obj_get_coords(lv_obj_get_parent(card), &tile_area);
+        lv_obj_get_coords(card, &card_area);
+        x = point.x - tile_area.x1 - s_ui.launcher_drag_offset_x;
+        y = point.y - tile_area.y1 - s_ui.launcher_drag_offset_y;
+        if (x < 0) {
+            x = 0;
+        } else if (x > tile_area.x2 - tile_area.x1 - (card_area.x2 - card_area.x1)) {
+            x = tile_area.x2 - tile_area.x1 - (card_area.x2 - card_area.x1);
+        }
+        if (y < 0) {
+            y = 0;
+        } else if (y > tile_area.y2 - tile_area.y1 - (card_area.y2 - card_area.y1)) {
+            y = tile_area.y2 - tile_area.y1 - (card_area.y2 - card_area.y1);
+        }
+        if (abs(x - lv_obj_get_x(card)) > 2 || abs(y - lv_obj_get_y(card)) > 2) {
+            s_ui.launcher_drag_moved = true;
+        }
+        lv_obj_set_pos(card, x, y);
+        return;
+    }
+
+    if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        lv_obj_add_flag(s_ui.tileview, LV_OBJ_FLAG_SCROLLABLE);
+        if (s_ui.launcher_dragging) {
+            s_ui.launcher_dragging = false;
+            if (s_ui.launcher_drag_moved && s_ui.launcher_selected) {
+                size_t index = system_ui_launcher_app_index(s_ui.launcher_selected);
+                size_t target = system_ui_launcher_drop_index(card);
+                size_t tiles_per_page = system_ui_launcher_tiles_per_page();
+                system_ui_launcher_grid_t grid =
+                    system_ui_launcher_compute_grid((int32_t)s_ui.width, (int32_t)s_ui.height);
+                if (index != SIZE_MAX && target != SIZE_MAX && target != index) {
+                    size_t page = tiles_per_page > 0 ? index / tiles_per_page : 0;
+                    system_ui_launcher_move_app(s_ui.launcher_selected, target);
+                    (void)system_ui_launcher_save_order();
+                    system_ui_launcher_request_reload(page);
+                } else if (index != SIZE_MAX && tiles_per_page > 0) {
+                    system_ui_launcher_position_card(card, &grid, index % tiles_per_page);
+                }
+            }
+            s_ui.launcher_drag_moved = false;
+        }
+    }
 }
 
 static esp_err_t system_ui_launcher_create_app_card(lv_obj_t *tile,
@@ -477,6 +1164,8 @@ static esp_err_t system_ui_launcher_create_app_card(lv_obj_t *tile,
     lv_obj_set_style_border_width(card, 0, 0);
     lv_obj_set_style_pad_all(card, 0, 0);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    system_ui_add_click_feedback(card);
 
     /* Decode lazily with the exact side selected by the current parent grid. */
     if (app->icon_path[0]) {
@@ -501,9 +1190,7 @@ static esp_err_t system_ui_launcher_create_app_card(lv_obj_t *tile,
             }
         }
         lv_obj_align(image, LV_ALIGN_TOP_MID, 0, 0);
-        lv_obj_add_flag(image, LV_OBJ_FLAG_CLICKABLE);
-        system_ui_add_click_feedback(image);
-        lv_obj_add_event_cb(image, system_ui_launcher_app_event_cb, LV_EVENT_CLICKED, app);
+        lv_obj_remove_flag(image, LV_OBJ_FLAG_CLICKABLE);
     } else {
         lv_obj_t *fallback = lv_obj_create(card);
         ESP_RETURN_ON_FALSE(fallback != NULL, ESP_ERR_NO_MEM, SYSTEM_UI_TAG, "create launcher fallback failed");
@@ -516,9 +1203,7 @@ static esp_err_t system_ui_launcher_create_app_card(lv_obj_t *tile,
         lv_obj_set_style_border_width(fallback, 1, 0);
         lv_obj_set_style_pad_all(fallback, 0, 0);
         lv_obj_clear_flag(fallback, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_flag(fallback, LV_OBJ_FLAG_CLICKABLE);
-        system_ui_add_click_feedback(fallback);
-        lv_obj_add_event_cb(fallback, system_ui_launcher_app_event_cb, LV_EVENT_CLICKED, app);
+        lv_obj_remove_flag(fallback, LV_OBJ_FLAG_CLICKABLE);
 
         lv_obj_t *icon_label = lv_label_create(fallback);
         ESP_RETURN_ON_FALSE(icon_label != NULL, ESP_ERR_NO_MEM,
@@ -556,11 +1241,86 @@ static esp_err_t system_ui_launcher_create_app_card(lv_obj_t *tile,
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     system_ui_apply_font(label);
     lv_obj_align(label, LV_ALIGN_TOP_MID, 0, grid->icon + grid->icon_title_gap);
+    lv_obj_add_event_cb(card, system_ui_launcher_card_event_cb, LV_EVENT_ALL, app);
     return ESP_OK;
 }
 
-static system_ui_launcher_app_t *system_ui_launcher_app_at(size_t index)
+esp_err_t system_ui_launcher_create_home_cards_locked(lv_obj_t *parent, int32_t card_w,
+                                                      int32_t card_h, int32_t icon_side)
 {
+    ESP_RETURN_ON_FALSE(parent != NULL && card_w > 0 && card_h > 0 && icon_side > 0,
+                        ESP_ERR_INVALID_ARG, SYSTEM_UI_TAG, "invalid home card args");
+
+    for (system_ui_launcher_app_t *app = s_ui.launcher_apps; app; app = app->next) {
+        lv_obj_t *card = lv_obj_create(parent);
+        ESP_RETURN_ON_FALSE(card != NULL, ESP_ERR_NO_MEM, SYSTEM_UI_TAG, "create home app card failed");
+        lv_obj_set_size(card, card_w, card_h);
+        lv_obj_set_style_radius(card, 8, 0);
+        lv_obj_set_style_bg_color(card, system_ui_color(SYSTEM_UI_COLOR_PANEL), 0);
+        lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(card, system_ui_color(SYSTEM_UI_COLOR_LINE), 0);
+        lv_obj_set_style_border_width(card, 1, 0);
+        lv_obj_set_style_pad_all(card, 0, 0);
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+        system_ui_add_click_feedback(card);
+        lv_obj_add_event_cb(card, system_ui_launcher_app_event_cb, LV_EVENT_CLICKED, app);
+
+        if (app->icon_path[0]) {
+            esp_err_t ret = system_ui_launcher_load_app_icon(app, (int32_t)icon_side);
+            if (ret != ESP_OK) {
+                ESP_LOGW(SYSTEM_UI_TAG, "home icon load failed: title=%s size=%ld err=%s",
+                         app->title, (long)icon_side, esp_err_to_name(ret));
+            }
+        }
+        if (app->icon_data) {
+            lv_obj_t *image = lv_image_create(card);
+            ESP_RETURN_ON_FALSE(image != NULL, ESP_ERR_NO_MEM, SYSTEM_UI_TAG, "create home app icon failed");
+            lv_image_set_src(image, &app->icon_dsc);
+            if (app->icon_dsc.header.w > 0 && app->icon_dsc.header.h > 0) {
+                uint32_t max_dim = app->icon_dsc.header.w > app->icon_dsc.header.h
+                                       ? app->icon_dsc.header.w
+                                       : app->icon_dsc.header.h;
+                if ((int32_t)max_dim != icon_side) {
+                    lv_image_set_scale(image, (uint32_t)(icon_side * LV_SCALE_NONE / max_dim));
+                }
+            }
+            lv_obj_align(image, LV_ALIGN_TOP_MID, 0, 6);
+        } else {
+            lv_obj_t *fallback = lv_obj_create(card);
+            ESP_RETURN_ON_FALSE(fallback != NULL, ESP_ERR_NO_MEM, SYSTEM_UI_TAG, "create home app fallback failed");
+            lv_obj_set_size(fallback, icon_side, icon_side);
+            lv_obj_align(fallback, LV_ALIGN_TOP_MID, 0, 6);
+            lv_obj_set_style_radius(fallback, 6, 0);
+            lv_obj_set_style_bg_color(fallback, system_ui_color(SYSTEM_UI_COLOR_SURFACE), 0);
+            lv_obj_set_style_bg_opa(fallback, LV_OPA_COVER, 0);
+            lv_obj_set_style_border_width(fallback, 0, 0);
+            lv_obj_clear_flag(fallback, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_remove_flag(fallback, LV_OBJ_FLAG_CLICKABLE);
+
+            lv_obj_t *icon_label = lv_label_create(fallback);
+            if (icon_label) {
+                lv_label_set_text(icon_label, "APP");
+                lv_obj_set_style_text_color(icon_label, system_ui_color(SYSTEM_UI_COLOR_TEXT), 0);
+                system_ui_apply_font(icon_label);
+                lv_obj_center(icon_label);
+            }
+        }
+
+        lv_obj_t *label = lv_label_create(card);
+        ESP_RETURN_ON_FALSE(label != NULL, ESP_ERR_NO_MEM, SYSTEM_UI_TAG, "create home app label failed");
+        lv_label_set_text(label, app->title);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        lv_obj_set_width(label, card_w - 10);
+        lv_obj_set_style_text_color(label, system_ui_color(SYSTEM_UI_COLOR_TEXT), 0);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        system_ui_apply_font(label);
+        lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, -4);
+    }
+    return ESP_OK;
+}
+
+static system_ui_launcher_app_t *system_ui_launcher_app_at(size_t index){
     system_ui_launcher_app_t *app = s_ui.launcher_apps;
 
     while (app && index > 0) {
@@ -570,15 +1330,48 @@ static system_ui_launcher_app_t *system_ui_launcher_app_at(size_t index)
     return app;
 }
 
+esp_err_t system_ui_launcher_launch_app(const char *app_id)
+{
+    if (!app_id || app_id[0] == '\0') {
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (system_ui_launcher_app_t *app = s_ui.launcher_apps; app; app = app->next) {
+        if (strcmp(app->id, app_id) == 0) {
+            system_ui_launcher_post_launch_event(app, pdMS_TO_TICKS(100));
+            return ESP_OK;
+        }
+    }
+    return ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t system_ui_launcher_launch_app_store(void)
+{
+    return system_ui_launcher_launch_app("app_store");
+}
+
+void system_ui_launcher_handle_key_locked(system_ui_key_t key, bool long_press)
+{
+    (void)long_press;
+    if (s_ui.launcher_edit_mode) {
+        if (key == SYSTEM_UI_KEY_MODE) {
+            system_ui_launcher_exit_edit_mode();
+        }
+        return;
+    }
+    if (key == SYSTEM_UI_KEY_MODE) {
+        (void)system_ui_launcher_launch_app_store();
+    }
+}
 static esp_err_t system_ui_launcher_create_page_locked(size_t page_index)
 {
-    lv_dir_t dir = LV_DIR_LEFT;
-    if (page_index + 1 < s_ui.launcher_page_count) {
+    lv_dir_t dir = (page_index == 0) ? LV_DIR_TOP : LV_DIR_LEFT;
+    if (page_index + 1 < s_ui.launcher_page_count ||
+            SYSTEM_UI_TRAILING_PAGE_COUNT > 0) {
         dir |= LV_DIR_RIGHT;
     }
 
-    /* Launcher pages share the same row as the clock page and start at column 1. */
-    lv_obj_t *tile = lv_tileview_add_tile(s_ui.tileview, (uint8_t)(page_index + 1), 0, dir);
+    /* Launcher pages live below the clock page and flow left-to-right. */
+    lv_obj_t *tile = lv_tileview_add_tile(s_ui.tileview, (uint8_t)page_index, 1, dir);
     ESP_RETURN_ON_FALSE(tile != NULL, ESP_ERR_NO_MEM, SYSTEM_UI_TAG, "create launcher tile failed");
     if (page_index == 0) {
         s_ui.launcher_first_tile = tile;
@@ -624,6 +1417,18 @@ esp_err_t system_ui_launcher_create_pages_locked(void)
 
 void system_ui_launcher_delete_locked(void)
 {
+    system_ui_launcher_confirm_delete();
+    system_ui_launcher_edit_bar_delete();
+    if (s_ui.launcher_toast_timer) {
+        lv_timer_delete(s_ui.launcher_toast_timer);
+        s_ui.launcher_toast_timer = NULL;
+    }
+    s_ui.launcher_toast = NULL;
+    s_ui.launcher_edit_mode = false;
+    s_ui.launcher_dragging = false;
+    s_ui.launcher_drag_moved = false;
+    s_ui.launcher_selected = NULL;
+    s_ui.launcher_selected_card = NULL;
     system_ui_launcher_unload_icons();
     s_ui.launcher_page_count = 0;
     s_ui.launcher_first_tile = NULL;
