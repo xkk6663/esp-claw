@@ -6,5 +6,15 @@
   "icon": "assets/icon.jpg",
   "args": {},
   "order": 10,
-  "visible": true
+  "visible": true,
+  "catalog": {
+    "description": "Run and jump over obstacles on the device display. Tap the screen or press a configured GPIO button to jump; pause and exit from the on-screen controls.",
+    "author": "ESP-Claw contributor",
+    "category": ["game", "ui"],
+    "tags": ["dino", "runner", "jump", "touch", "button"],
+    "peripherals": ["display"],
+    "description_i18n": {
+      "zh-cn": "在设备屏幕上跳跃躲避障碍的跑酷小游戏，支持触摸或 GPIO 按键跳跃，以及暂停与退出。"
+    }
+  }
 }

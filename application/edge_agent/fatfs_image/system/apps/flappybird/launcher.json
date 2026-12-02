@@ -6,5 +6,15 @@
   "icon": "assets/icon.jpg",
   "args": {},
   "order": 11,
-  "visible": true
+  "visible": true,
+  "catalog": {
+    "description": "Flap through the pipe gaps on the device display. Tap the screen or press a configured button to flap, and chase a higher score across the run.",
+    "author": "ESP-Claw contributor",
+    "category": ["game"],
+    "tags": ["flappy", "bird", "pipe", "tap", "arcade"],
+    "peripherals": ["display"],
+    "description_i18n": {
+      "zh-cn": "点击屏幕或按键让小鸟穿过管道缝隙，挑战更高分数。"
+    }
+  }
 }

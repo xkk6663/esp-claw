@@ -225,6 +225,30 @@ if width <= 0 or height <= 0 then
     return
 end
 
+-- Gameplay geometry follows the panel (320x240 baseline); decorative art keeps
+-- its pixel detail. Sizes and velocities scale together so the jump arc and
+-- pipe spacing stay proportional on every board.
+local FIT = math.min(width / 320, height / 240)
+if FIT < 0.75 then FIT = 0.75 elseif FIT > 1.5 then FIT = 1.5 end
+
+local function px(value)
+    return math.max(1, math.floor(value * FIT + 0.5))
+end
+
+GRAVITY = GRAVITY * FIT
+FLAP_VELOCITY = FLAP_VELOCITY * FIT
+PIPE_SPEED = PIPE_SPEED * FIT
+PIPE_WIDTH = math.max(18, px(PIPE_WIDTH))
+PIPE_CAP_OVERHANG = math.max(2, px(PIPE_CAP_OVERHANG))
+PIPE_GAP = math.max(56, px(PIPE_GAP))
+PIPE_GAP_MIN = math.max(48, px(PIPE_GAP_MIN))
+GROUND_HEIGHT = math.max(18, px(GROUND_HEIGHT))
+BIRD_RADIUS = math.max(8, px(BIRD_RADIUS))
+BIRD_DRAW_SCALE = BIRD_DRAW_SCALE * FIT
+PIPE_MARGIN = math.max(20, px(PIPE_MARGIN))
+PIPE_STEP = math.max(3, px(PIPE_STEP))
+MAX_PIPE_SHIFT = math.max(10, px(MAX_PIPE_SHIFT))
+
 local play_top = 0
 local play_bottom = height - GROUND_HEIGHT
 local play_height = play_bottom - play_top
@@ -302,7 +326,7 @@ local function reset_round(next_state)
     spawn_timer_ms = 0
     last_gap_top = nil
     particles = {}
-    pipes = { new_pipe(state == "title" and width - PIPE_WIDTH - 18 or width + 84) }
+    pipes = { new_pipe(state == "title" and width - PIPE_WIDTH - px(18) or width + px(84)) }
 end
 
 local function add_particles(count, burst)
@@ -480,40 +504,50 @@ local function draw_particles()
 end
 
 local function draw_scoreboard()
-    local pill_w = 70
-    local pill_x = width - pill_w - 10
-    screen:fill_round_rect(pill_x + 2, 12, pill_w, 30, 10, rgb(38, 116, 138))
-    screen:fill_round_rect(pill_x, 10, pill_w, 30, 10, rgb(PANEL_R, PANEL_G, PANEL_B))
-    screen:text(pill_x + 8, 14, "BEST", { color = rgb(74, 116, 130), font_size = 9 })
-    screen:text(pill_x + 43, 13, tostring(best_score), { color = rgb(TEXT_R, TEXT_G, TEXT_B), font_size = 15 })
+    local pill_w = math.max(56, px(70))
+    local pill_h = math.max(24, px(30))
+    local pill_x = width - pill_w - px(10)
+    local pill_y = px(10)
+    local pill_r = math.max(6, px(10))
+    screen:fill_round_rect(pill_x + 2, pill_y + 2, pill_w, pill_h, pill_r, rgb(38, 116, 138))
+    screen:fill_round_rect(pill_x, pill_y, pill_w, pill_h, pill_r, rgb(PANEL_R, PANEL_G, PANEL_B))
+    local label_f = math.max(8, px(9))
+    local value_f = math.max(12, px(15))
+    screen:text(pill_x + px(8), pill_y + px(4), "BEST", { color = rgb(74, 116, 130), font_size = label_f })
+    screen:text(pill_x + px(43), pill_y + px(3), tostring(best_score), { color = rgb(TEXT_R, TEXT_G, TEXT_B), font_size = value_f })
 
     if state == "playing" then
         local score_text = tostring(score)
-        local options = { color = rgb(255, 255, 255), font_size = 34 }
+        local score_f = math.max(18, px(34))
+        local options = { color = rgb(255, 255, 255), font_size = score_f }
         local score_w = screen:measure_text(score_text, options)
         local score_x = (width - score_w) // 2
-        screen:text(score_x + 2, 10, score_text, { color = rgb(35, 110, 132), font_size = 34 })
-        screen:text(score_x, 8, score_text, options)
+        screen:text(score_x + 2, px(10), score_text, { color = rgb(35, 110, 132), font_size = score_f })
+        screen:text(score_x, px(8), score_text, options)
     end
 end
 
 local function draw_center_panel(title, detail, action, accent_color)
-    local panel_w = math.min(width - 32, 276)
-    local panel_h = 116
+    local panel_w = math.min(width - px(32), px(276))
+    local panel_h = px(116)
     local panel_x = (width - panel_w) // 2
-    local panel_y = state == "title" and 52 or 70
+    local panel_y = state == "title" and px(52) or px(70)
 
-    screen:fill_round_rect(panel_x + 5, panel_y + 6, panel_w, panel_h, 16, rgb(40, 116, 137))
-    screen:fill_round_rect(panel_x, panel_y, panel_w, panel_h, 16, rgb(PANEL_R, PANEL_G, PANEL_B))
-    screen:stroke_round_rect(panel_x, panel_y, panel_w, panel_h, 16, rgb(PANEL_BORDER_R, PANEL_BORDER_G, PANEL_BORDER_B))
-    screen:fill_round_rect(panel_x + 16, panel_y + 13, 46, 6, 3, accent_color)
-    center_text(panel_x + 14, panel_y + 22, panel_w - 28, 30, title, { color = rgb(TEXT_R, TEXT_G, TEXT_B), font_size = 24 })
-    center_text(panel_x + 16, panel_y + 52, panel_w - 32, 18, detail, { color = rgb(76, 111, 124), font_size = 12 })
+    screen:fill_round_rect(panel_x + px(5), panel_y + px(6), panel_w, panel_h, px(16), rgb(40, 116, 137))
+    screen:fill_round_rect(panel_x, panel_y, panel_w, panel_h, px(16), rgb(PANEL_R, PANEL_G, PANEL_B))
+    screen:stroke_round_rect(panel_x, panel_y, panel_w, panel_h, px(16), rgb(PANEL_BORDER_R, PANEL_BORDER_G, PANEL_BORDER_B))
+    screen:fill_round_rect(panel_x + px(16), panel_y + px(13), px(46), px(6), px(3), accent_color)
+    center_text(panel_x + px(14), panel_y + px(22), panel_w - px(28), px(30), title,
+        { color = rgb(TEXT_R, TEXT_G, TEXT_B), font_size = math.max(16, px(24)) })
+    center_text(panel_x + px(16), panel_y + px(52), panel_w - px(32), px(18), detail,
+        { color = rgb(76, 111, 124), font_size = math.max(10, px(12)) })
 
-    local button_w = math.min(170, panel_w - 48)
+    local button_w = math.min(px(170), panel_w - px(48))
+    local button_h = math.max(20, px(27))
     local button_x = panel_x + (panel_w - button_w) // 2
-    screen:fill_round_rect(button_x, panel_y + 79, button_w, 27, 10, accent_color)
-    center_text(button_x, panel_y + 79, button_w, 27, action, { color = rgb(255, 255, 255), font_size = 13 })
+    screen:fill_round_rect(button_x, panel_y + px(79), button_w, button_h, px(10), accent_color)
+    center_text(button_x, panel_y + px(79), button_w, button_h, action,
+        { color = rgb(255, 255, 255), font_size = math.max(10, px(13)) })
 end
 
 local function action_label(verb)
@@ -574,12 +608,12 @@ local function update_playing()
 
     if spawn_timer_ms >= PIPE_SPAWN_MS then
         spawn_timer_ms = spawn_timer_ms - PIPE_SPAWN_MS
-        pipes[#pipes + 1] = new_pipe(width + PIPE_WIDTH + 8)
+        pipes[#pipes + 1] = new_pipe(width + PIPE_WIDTH + px(8))
     end
 
     for i = #pipes, 1, -1 do
         local pipe = pipes[i]
-        pipe.x = pipe.x - PIPE_SPEED - math.min(score * 0.04, 1.0)
+        pipe.x = pipe.x - PIPE_SPEED - math.min(score * 0.04, 1.0) * FIT
 
         if not pipe.scored and pipe.x + PIPE_WIDTH < bird_x then
             pipe.scored = true

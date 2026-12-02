@@ -51,6 +51,26 @@ apps/
 - Simulator-specific fields and inferred peripherals do not belong in `launcher.json`.
 - An invalid package is logged and skipped without blocking other Apps.
 
+## Display Stack
+
+An App talks to the screen through exactly one of two Lua modules. They are two
+delivery modes of the same `display_service`, not a new/old replacement:
+
+| Module | Kind | Display session | System overlay (HUD, task panel) |
+| --- | --- | --- | --- |
+| `display` | immediate mode: `begin()` → draw → `present()`, dirty rects, images, touch snapshot | `EXCLUSIVE_RAW` | not composited; hidden |
+| `lvgl` | retained widgets: screens, controls, styles, events, canvas | `EXCLUSIVE_LVGL` | allowed |
+
+- Use `display` for games, canvases, dashboards and anything redrawn every
+  frame; use `lvgl` for forms, lists, settings pages and dialogs.
+- Do not require both in one package. The two sessions are mutually exclusive at
+  runtime, so the second `init`/`open` fails.
+- Both modes keep the bottom-edge exit gesture; only the LVGL overlay layer is
+  missing under `display`.
+- Lay out from `screen:info()` (`width`, `height`) instead of hard-coded pixels,
+  and measure with `measure_text()` before centering text, so one package works
+  on every panel size.
+
 ## Runtime Publication
 
 - Write all supporting files before `launcher.json` so an incomplete package is not mistaken for a finished App.

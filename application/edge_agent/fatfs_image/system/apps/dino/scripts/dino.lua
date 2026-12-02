@@ -153,6 +153,23 @@ end
 local DEFAULT_FZ = clamp(math.floor(H / 12), 14, 24)
 local FZ = clamp(math.floor(type(FONT_SIZE_ARG) == "number" and FONT_SIZE_ARG or DEFAULT_FZ), 12, 40)
 
+-- Same rule as the other display apps: gameplay geometry is derived from the
+-- panel (320x240 baseline) so the sprite, obstacles and physics stay
+-- proportional; background art keeps its pixel detail. Explicit tuning args
+-- stay absolute so a board file can still override them.
+local FIT = clamp(math.min(W / 320, H / 240), 0.75, 1.5)
+if a.scale == nil then SCALE = clamp(SCALE * FIT, 0.70, 2.40) end
+if a.gravity == nil then GRAVITY = GRAVITY * FIT end
+if a.jump_v == nil then JUMP_V = JUMP_V * FIT end
+if a.scroll_v0 == nil then SCROLL_V0 = SCROLL_V0 * FIT end
+if a.scroll_max == nil then SCROLL_MAX = SCROLL_MAX * FIT end
+if a.spawn_min == nil then SPAWN_MIN = math.max(60, math.floor(SPAWN_MIN * FIT)) end
+if a.spawn_max == nil then SPAWN_MAX = math.max(100, math.floor(SPAWN_MAX * FIT)) end
+
+local function px(value)
+    return math.max(1, math.floor(value * FIT + 0.5))
+end
+
 local touch_enabled, button_handle = false, nil
 local touch_down, button_last_level = false, nil
 local input_sources = {}
@@ -229,8 +246,9 @@ end
 local BASE_W, BASE_H = 48, 44
 local DW = math.floor(BASE_W * SCALE + 0.5)
 local DH = math.floor(BASE_H * SCALE + 0.5)
-local DX = math.floor(num_arg("dino_x", 34))
-local SEA_H = 24
+local DX = math.floor(34 * FIT)
+if a.dino_x ~= nil and type(a.dino_x) == "number" then DX = math.floor(a.dino_x) end
+local SEA_H = math.floor(24 * FIT)
 local TOP_SAFE = math.floor(num_arg("top_safe", clamp(math.floor(H * 0.12), 18, 30)))
 local GROUND_MARGIN = math.floor(num_arg("ground_margin", clamp(math.floor(H * 0.11), 22, 34)))
 local GY = H - GROUND_MARGIN
@@ -331,14 +349,14 @@ end
 local function spawn_obstacle()
     local kind = rnd(1, 3)
     if kind == 1 then
-        local w, h = rnd(14, 18), rnd(28, 42)
-        obs[#obs + 1] = { x = W + 6, y = GY - h, w = w, h = h, kind = "cactus", scored = false, seed = rnd(0, 6) }
+        local w, h = px(rnd(14, 18)), px(rnd(28, 42))
+        obs[#obs + 1] = { x = W + px(6), y = GY - h, w = w, h = h, kind = "cactus", scored = false, seed = rnd(0, 6) }
     elseif kind == 2 then
-        local w, h = rnd(24, 34), rnd(24, 38)
-        obs[#obs + 1] = { x = W + 6, y = GY - h, w = w, h = h, kind = "cactus_pair", scored = false, seed = rnd(0, 5) }
+        local w, h = px(rnd(24, 34)), px(rnd(24, 38))
+        obs[#obs + 1] = { x = W + px(6), y = GY - h, w = w, h = h, kind = "cactus_pair", scored = false, seed = rnd(0, 5) }
     else
-        local w, h = rnd(38, 48), rnd(20, 30)
-        obs[#obs + 1] = { x = W + 6, y = GY - h, w = w, h = h, kind = "cactus_cluster", scored = false, seed = rnd(0, 5) }
+        local w, h = px(rnd(38, 48)), px(rnd(20, 30))
+        obs[#obs + 1] = { x = W + px(6), y = GY - h, w = w, h = h, kind = "cactus_cluster", scored = false, seed = rnd(0, 5) }
     end
 end
 
@@ -365,7 +383,7 @@ local function step(df)
             score = score + 1
             if score > best then best = score end
         end
-        if o.x + o.w < -24 then table.remove(obs, i) end
+        if o.x + o.w < -px(24) then table.remove(obs, i) end
     end
 
     next_spawn = next_spawn - sv
@@ -527,26 +545,27 @@ local function draw_shadow(cx)
 end
 
 local function draw_cactus_part(x, base, h, w)
+    local arm_w = px(5)
     fr(x, base - h, w, h, col(THEME.cactus))
     fr(x + 1, base - h + 2, math.min(2, w - 1), h - 4, col(THEME.cactus_light))
-    fr(x - 5, base - math.floor(h * 0.58), 5, 4, col(THEME.cactus))
-    fr(x - 7, base - math.floor(h * 0.72), 3, 10, col(THEME.cactus))
-    fr(x + w, base - math.floor(h * 0.42), 5, 4, col(THEME.cactus))
-    fr(x + w + 3, base - math.floor(h * 0.58), 3, 9, col(THEME.cactus))
+    fr(x - arm_w, base - math.floor(h * 0.58), arm_w, px(4), col(THEME.cactus))
+    fr(x - arm_w - 2, base - math.floor(h * 0.72), px(3), px(10), col(THEME.cactus))
+    fr(x + w, base - math.floor(h * 0.42), arm_w, px(4), col(THEME.cactus))
+    fr(x + w + px(3), base - math.floor(h * 0.58), px(3), px(9), col(THEME.cactus))
 end
 
 local function draw_cactus(o)
     local x, y, w, h = math.floor(o.x), o.y, o.w, o.h
     local base = y + h
     if o.kind == "cactus_pair" then
-        draw_cactus_part(x + 2, base, h, 5)
-        draw_cactus_part(x + w - 9, base, math.max(18, h - 7), 5)
+        draw_cactus_part(x + px(2), base, h, px(5))
+        draw_cactus_part(x + w - px(9), base, math.max(px(18), h - px(7)), px(5))
     elseif o.kind == "cactus_cluster" then
-        draw_cactus_part(x + 4, base, h, 5)
-        draw_cactus_part(x + 17, base, math.max(16, h - 8), 5)
-        draw_cactus_part(x + 30, base, math.max(18, h - 3), 5)
+        draw_cactus_part(x + px(4), base, h, px(5))
+        draw_cactus_part(x + px(17), base, math.max(px(16), h - px(8)), px(5))
+        draw_cactus_part(x + px(30), base, math.max(px(18), h - px(3)), px(5))
     else
-        draw_cactus_part(x + (w // 2) - 3, base, h, 6)
+        draw_cactus_part(x + (w // 2) - px(3), base, h, px(6))
     end
 end
 

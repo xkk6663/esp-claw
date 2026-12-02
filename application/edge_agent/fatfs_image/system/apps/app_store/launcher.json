@@ -11,6 +11,9 @@
     "simulator": false,
     "category": ["utility", "network"],
     "tags": ["store", "installer"],
-    "peripherals": ["display"]
+    "peripherals": ["display"],
+    "description_i18n": {
+      "zh-cn": "设备端应用商店：浏览应用、查看详情、在后台安装或卸载，并支持资源子目录。"
+    }
   }
 }
