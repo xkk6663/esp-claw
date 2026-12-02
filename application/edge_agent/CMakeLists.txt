@@ -1,5 +1,13 @@
 cmake_minimum_required(VERSION 3.16)
 
+# Windows ninja puts compiler flags on the command line, which is capped at
+# 32767 characters. Force response files so aggregate include lists (for
+# example project_elf_src) cannot overflow the limit.
+if(WIN32)
+    set(CMAKE_NINJA_FORCE_RESPONSE_FILE 1 CACHE BOOL
+        "Force compiler response files to avoid the Windows command-line limit" FORCE)
+endif()
+
 # Reusable ESP-Claw components live at the repository root; the app project
 # lives two levels below it, so point the build at each component category.
 list(APPEND EXTRA_COMPONENT_DIRS

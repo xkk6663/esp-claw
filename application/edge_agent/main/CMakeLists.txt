@@ -1,8 +1,30 @@
-idf_build_get_property(main_all_components BUILD_COMPONENTS)
-list(REMOVE_ITEM main_all_components "main")
-
 idf_component_register(
     SRC_DIRS "."
     INCLUDE_DIRS "."
-    REQUIRES ${main_all_components}
+    REQUIRES
+        app_claw
+        app_config
+        system_ui
+        voice_chat
+        http_server
+        wifi_manager
+        captive_dns
+        mcp_mdns
+        cmd_wifi
+        cap_im_platform
+        claw_core
+        claw_ui_ext
+        espressif__esp_board_manager
+        espressif__ramfs
+        espressif__gmf_core
+        fatfs
+        wear_levelling
+        esp_partition
+        esp_app_format
+        nvs_flash
+        mdns
+        esp_common
+        esp_system
+        log
+        freertos
 )
