@@ -31,4 +31,5 @@ Install with:
 
 ```powershell
 pwsh -File tools/provision_assets.ps1 -Root <mounted-data-root>
+pwsh -File tools/check_assets.ps1 -Root <mounted-data-root> -Strict
 ```

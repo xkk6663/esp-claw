@@ -145,3 +145,4 @@ CONFIG_LV_FS_POSIX_PATH=""
 
 # PNG decoder for the xiaoling emoji frames streamed from /sdcard/emoji.
 CONFIG_LV_USE_LODEPNG=y
+CONFIG_LV_USE_SNAPSHOT=y

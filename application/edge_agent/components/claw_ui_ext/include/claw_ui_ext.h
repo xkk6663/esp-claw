@@ -17,10 +17,13 @@ typedef struct claw_ui_ext_t *claw_ui_ext_handle_t;
 
 typedef void (*claw_ui_ext_voice_key_fn)(bool pressed);
 typedef esp_err_t (*claw_ui_ext_stop_display_fn)(void);
+typedef bool (*claw_ui_ext_app_active_fn)(const char *app_id);
 
 typedef struct {
     /* Close the foreground display app before the UI leaves it. */
     claw_ui_ext_stop_display_fn stop_display;
+    /* Whether a launcher app with this registry id is currently running. */
+    claw_ui_ext_app_active_fn is_app_active;
 } claw_ui_ext_config_t;
 
 esp_err_t claw_ui_ext_create(const claw_ui_ext_config_t *config,

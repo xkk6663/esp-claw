@@ -86,6 +86,19 @@ export const en = {
   navLuaModules: 'Lua Modules',
   navFiles: 'Files',
   navWebIm: 'Web Chat',
+  navScreen: 'Device Screen',
+
+  screenSubtitle: 'Live snapshot of the on-device UI over the local HTTPS console.',
+  screenQuality: 'JPEG quality',
+  screenAuto: 'Auto refresh (2 s)',
+  screenAutoHint: 'Pulls a new frame every 2 seconds while enabled.',
+  screenRefresh: 'Capture now',
+  screenOpen: 'Open image',
+  screenHint:
+    'Captures the system shell and lvgl apps. Apps that own the panel in display mode (Dino, Flappy Bird, Cloud Catch, Cloud Whack) are not covered yet.',
+  screenUnavailable:
+    'No frame available — a full-screen display app may own the panel, or the device is still starting.',
+  screenCapturedAt: 'Captured at {time}',
 
   webimDesc: 'Interact with ESP-Claw in real time via WebSocket.',
   webimSend: 'Send',

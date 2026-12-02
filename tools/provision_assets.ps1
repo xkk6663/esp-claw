@@ -9,7 +9,13 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
+if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
+    New-Item -ItemType Directory -Force -Path $Root | Out-Null
+}
 $target = (Resolve-Path -LiteralPath $Root).Path
+if (-not (Test-Path -LiteralPath $target -PathType Container)) {
+    throw "Target is not a directory: $target"
+}
 
 if (-not $SkipAppCheck) {
     $checker = Join-Path $repo 'plugin_apps\tools\check_app_packages.py'

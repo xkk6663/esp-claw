@@ -4,8 +4,8 @@
     <img alt="ESP-Claw" src="./docs/src/assets/logos/logo.svg" width="38%" />
   </a>
 
-  <h1>ESP-Claw · Korvo 端侧语音版</h1>
-  <p>把 AI Agent、端侧语音、插件化 UI 和局域网中控台，一起装进 ESP32-S31-KORVO-1。</p>
+  <h1>ESP-Claw · 端侧 Agent · 语音 · 硬件控制</h1>
+  <p>在 ESP32-S31-KORVO-1 上运行端侧 Agent：中控台配模型，设备端语音对话，用自然语言操控硬件。</p>
 
   <p>
     <img src="https://img.shields.io/badge/fork-xkk6663%2Fesp--claw-blue?style=flat-square" alt="fork" />
@@ -15,6 +15,7 @@
   </p>
 
   <p>
+    <a href="#核心能力">核心能力</a> ·
     <a href="#快速上手">快速上手</a> ·
     <a href="#功能展示">功能展示</a> ·
     <a href="#配网与中控台">配网与中控台</a> ·
@@ -26,7 +27,14 @@
 
 > 本仓库是 [espressif/esp-claw](https://github.com/espressif/esp-claw) 的 fork，基线为上游 `5007277`。默认目标板是 **ESP32-S31-KORVO-1**，改造重点是端侧语音、AP 配网、局域网 HTTPS 中控台和密钥管线。
 >
-> 当前状态（2026-12-02）：工作区已通过 `idf.py --preview build` 并烧录到 ESP32-S31-KORVO-1（COM9）。`edge_agent.bin` 为 4,421,936 字节（0x437930），5 MB app 槽剩余约 16%；串口启动日志已确认系统壳、触摸、Wi‑Fi AP、语音和 Agent 正常启动。README 里的实机图仍是占位 PNG，上板后按同名文件替换即可。
+> 当前状态（2026-12-02）：工作区已通过 `idf.py --preview build` 并烧录到 ESP32-S31-KORVO-1（COM9）。`edge_agent.bin` 为 4,454,928 字节（0x43fa10），5 MB app 槽剩余约 15%；串口启动日志已确认系统壳、触摸、Wi‑Fi AP、语音和 Agent 正常启动。设备屏幕图已换为实机抓帧，板卡照片与 AP 配网页仍为占位图。
+
+## 核心能力
+
+- **端侧 Agent**：请求队列、上下文、工具调用、记忆和会话都在设备内完成；模型只是可配置的推理后端，不做云端编排，也不依赖外部 Agent 网关。
+- **中控台配置模型**：设备连上局域网后打开 `https://esp-claw.local`，在 HTTPS 中控台配置 LLM、ASR、TTS 的 Base URL、模型、语言和密钥；密钥只显示掩码，保存即生效。
+- **设备端语音交互**：对话页按住 MODE 说话、松开结束，录音、VAD 断句、ASR、Agent、句级 TTS 和播放形成端侧闭环；屏幕显示 LISTENING / THINKING / SPEAKING，支持播放打断。
+- **自然语言操控硬件**：Agent 通过 capability 和 Skill 调用 GPIO、灯带、相机、定时任务等设备能力；例如“把灯调成暖白”“十点提醒我关灯”，不需要另写云端技能。
 
 ## 这个 fork 做了什么
 
@@ -41,7 +49,7 @@
 | 板级 | 通用开发板 | 适配 Korvo1：ES8389、双麦、800×480 屏、GT1151 触摸、OV3660、SD 卡、WS2812 |
 | UI | 基础配置页 | 原生系统壳：首页、下滑 Launcher、对话页、任务面板、全局音量/亮度 HUD；业务界面尽量交给 Lua 插件 |
 | 插件化 | 功能堆在系统壳 | `一切皆插件`：`plugin_apps/` + DATA `apps/` 承载业务；Wi‑Fi 已有独立 Lua App，但原生 Wi‑Fi 页仍在，待收敛为单一实现 |
-| 交互 | 触摸 TALK / BOOT | SET 开/关对话页；MODE 在对话页按住说话、首页进 App Store、Lua App 内退出；VOL± 调音量，长按连续 |
+| 交互 | 触摸 TALK / BOOT | SET 开/关对话页；MODE 仅在对话页按住说话、松开结束，其他页面按 MODE 打开应用管理，应用管理中再按退出回首页；VOL± 调音量，长按连续 |
 
 ## 设计原则：一切皆插件
 
@@ -69,12 +77,12 @@
 
 ## 功能展示
 
-> 中控台与安全页已替换为实机截图；Voice、配网、Launcher、板卡照片仍为占位图。拍摄清单与新增的中控台功能截图见 [`docs/images/README.md`](./docs/images/README.md)。
+> 设备屏幕画面均为 `GET /api/screen.jpg` 直接抓取的实机帧（800×480，非拍照），中控台为浏览器截图；板卡照片与 AP 配网页仍是占位图。拍摄清单见 [`docs/images/README.md`](./docs/images/README.md)。
 
 <table>
   <tr>
     <td width="50%">
-      <img src="./docs/images/voice-app.png" alt="Voice app" width="100%" />
+      <img src="./docs/images/voice-app.jpg" alt="Voice app" width="100%" />
       <br />
       <b>端侧语音</b><br />
       SET 打开/收起对话页；在对话页按住 MODE 说话，松开后等待回复。屏幕显示 LISTENING / THINKING / SPEAKING；回复按句排队播放，新 PTT 可打断。
@@ -83,7 +91,35 @@
       <img src="./docs/images/web-console.png" alt="Web console" width="100%" />
       <br />
       <b>局域网中控台</b><br />
-      状态、Wi-Fi、LLM、语音、IM、记忆、技能、能力、文件、WebIM、安全页集中管理；密钥只显示掩码。
+      状态、Wi-Fi、LLM、语音、IM、记忆、技能、能力、文件、WebIM、设备屏幕、安全页集中管理；密钥只显示掩码。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="./docs/images/home-screen.jpg" alt="Home screen" width="100%" />
+      <br />
+      <b>系统壳首页</b><br />
+      时间与联网状态常驻，下方三张卡片直达对话、Wi‑Fi 和应用管理；下滑进入 Launcher，音量/亮度 HUD 全局可唤出。
+    </td>
+    <td width="50%">
+      <img src="./docs/images/launcher.jpg" alt="Launcher" width="100%" />
+      <br />
+      <b>Lua 应用 Launcher</b><br />
+      App Store、接方块、Dino、打地鼠、WiFi、Voice、Flappy Bird 均为独立包，横向翻页；长按进入编辑模式可拖动排序，MODE 退出。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="./docs/images/app-store.jpg" alt="App Store" width="100%" />
+      <br />
+      <b>应用生态（Skills Lab）</b><br />
+      App Store 直连 <code>skills-lab.esp-claw.com</code>，按生态规范拉取目录、安装与更新；服务器地址可在设置页切换。
+    </td>
+    <td width="50%">
+      <img src="./docs/images/wifi-app.jpg" alt="Wi-Fi app" width="100%" />
+      <br />
+      <b>Wi‑Fi 插件</b><br />
+      项目自有的独立 Lua App：扫描周边热点、显示信号与加密方式，可连接并保存凭据。
     </td>
   </tr>
   <tr>
@@ -94,33 +130,71 @@
       连上 <code>esp-claw-xxxx</code> 后自动弹 captive portal；也可以打开 <code>http://192.168.4.1</code> 或 <code>http://esp-claw.local/portal</code>。
     </td>
     <td width="50%">
-      <img src="./docs/images/launcher.png" alt="Launcher" width="100%" />
-      <br />
-      <b>Lua 应用</b><br />
-      Voice、Dino、Flappy Bird、接方块、打地鼠、App Store；Wi‑Fi 是项目自有的独立 Lua 插件。应用是独立包，可从文件页或 App Store 扩展。
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
       <img src="./docs/images/security-page.png" alt="Security page" width="100%" />
       <br />
       <b>安全页</b><br />
       校验当前密码后修改中控台密码；HTTPS 生效时显示加密状态。
     </td>
+  </tr>
+</table>
+
+<img src="./docs/images/board-overview.png" alt="Board" width="60%" />
+
+<b>Korvo1 实机</b>：800×480 RGB 屏、电容触摸、双模拟麦克风、ES8389 codec、OV3660 摄像头、microSD、WS2812。
+
+### 中控台界面
+
+<table>
+  <tr>
     <td width="50%">
-      <img src="./docs/images/board-overview.png" alt="Board" width="100%" />
+      <img src="./docs/images/web-console-llm.png" alt="Console LLM" width="100%" />
       <br />
-      <b>Korvo1 实机</b><br />
-      800×480 RGB 屏、电容触摸、双模拟麦克风、ES8389 codec、OV3660 摄像头、microSD、WS2812。
+      <b>LLM 设置</b><br />
+      一键套用 OpenAI、阿里云百炼、DeepSeek、Anthropic、Kimi、MiniMax 及兼容 API 预设；密钥只显示掩码，模型名与最大 Token 可直接改。
+    </td>
+    <td width="50%">
+      <img src="./docs/images/web-console-voice.png" alt="Console voice" width="100%" />
+      <br />
+      <b>语音对话</b><br />
+      ASR 与 TTS 独立开关，Base URL / 模型 / 语言 / 采样率分栏配置；既支持 OpenAI 兼容接口，也支持 DashScope。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="./docs/images/web-console-memory.png" alt="Console memory" width="100%" />
+      <br />
+      <b>记忆管理</b><br />
+      “灵魂”（人设）与“身份卡”都是设备上的 Markdown，可在线编辑、保存即生效，Agent 每轮都按它说话。
+    </td>
+    <td width="50%">
+      <img src="./docs/images/web-console-webim.png" alt="Console WebIM" width="100%" />
+      <br />
+      <b>在线聊天</b><br />
+      浏览器里和设备共用同一个 Agent：多会话、多轮上下文、支持图片，回答仍由端侧决策与工具链产生。
     </td>
   </tr>
 </table>
+
+### 屏幕抓取（实机）
+
+设备运行中可随时把当前屏幕抓成 JPEG：RGB 屏的整帧就在 PSRAM 里，直接交给硬件 JPEG 编码，不额外占 CPU。下图为 800×480、q=80 的实际抓帧（约 20 KB）。
+
+<img src="./docs/images/screen-capture.jpg" alt="Screen capture" width="100%" />
+
+```bash
+curl -k -u admin:<console 密码> "https://esp-claw.local/api/screen.jpg?q=80" -o screen.jpg
+```
+
+- `q` 有效范围 30–90（超出自动夹住），默认 60；`swap=1` 用于 RGB565 字节序相反（画面偏蓝/偏红）时。
+- 中控台「设备屏幕」页可直接查看，支持手动抓帧、质量选择和 2 秒自动刷新。
+- 覆盖系统壳（首页 / Launcher / 对话页）和 lvgl App；走 `display` 独占的 App（Dino、Flappy Bird、Cloud Catch、Cloud Whack）暂未覆盖。
+- 与中控台共用 console 鉴权，只开在局域网 HTTPS（443）上。
 
 ### 当前系统壳交互（已烧录）
 
 - 首页向下滑进入 Launcher；Launcher 分页位于首页下方，横向翻页。
 - 音量/亮度 HUD 是全局系统层：在允许系统覆盖层的界面，右边界向左滑唤出音量，左边界向右滑唤出亮度；对话页、Wi‑Fi 页和允许 overlay 的 Lua App 同样适用。两者都可竖向拖动，改动后约 1.2 秒自动收起。
-- SET 负责打开/收起对话页；MODE 在对话页按住说话，在首页打开 App Store，在 Lua App 内退出当前应用；VOL± 调音量，长按连续加减。
+- SET 负责打开/收起对话页；MODE 只在对话页按住说话、松开结束，在其他页面按 MODE 打开应用管理，应用管理中再按 MODE 退出回首页；VOL± 调音量，长按连续加减。
 - S31-Korvo-1 没有 PWM 背光通道，亮度采用全屏黑色遮罩的软件调光，和 `s31_korvo_driver_demo` 的 fallback 一致；不是硬件背光。
 - 以上改动已编译并烧录到 COM9，串口启动日志确认系统壳、GT1151 触摸、Wi‑Fi AP、语音和 Agent 均正常启动。
 
@@ -159,7 +233,7 @@ flowchart TB
     MIC --> VC
     KEYS --> SHELL
     SHELL -->|launch / stop| APP
-    SHELL -->|MODE PTT| VC
+    SHELL -->|MODE PTT (chat only)| VC
     SHELL --> LCD
     APP --> LCD
     APP -->|voice| VC
@@ -183,7 +257,7 @@ flowchart TB
 2. `wifi_manager` 优先连已保存的 STA；没有配置就开 AP，并启动 captive DNS。
 3. `http_server` 先起 80 明文配网门户；STA 连上且 AP 关闭后，才启动 443 TLS 中控台；此后再让 LAN 的 80 请求 302 到 HTTPS。
 4. `mcp_mdns_init` 初始化 mDNS，发布 `esp-claw.local`、`_http._tcp:80`、`_https._tcp:443`。
-5. `app_claw` 启动 `system_ui` 原生系统壳，注册音量/亮度 HUD 与 ADC 四键；SET 开/关对话页，MODE 在对话页 PTT、首页进 App Store、Lua App 内退出。
+5. `app_claw` 启动 `system_ui` 原生系统壳，注册音量/亮度 HUD 与 ADC 四键；SET 开/关对话页，MODE 只在对话页 PTT、其他页面开关应用管理（App Store）。
 6. Lua App 从 SYSTEM/DATA 的 `apps/` 注册并运行；`plugin_apps/` 里的 Wi‑Fi 等自有插件装到 DATA 后同样由 Launcher 启动。`voice_chat` 当前仍是原生状态机。
 7. IM 消息、定时任务、Lua 脚本和事件路由继续走 `claw_core` 与 `claw_event_router`。
 
@@ -233,8 +307,10 @@ secrets/                         # 本机私密配置，只入库模板
 | 按键 | 首页 | 对话页 | 普通 Lua App |
 |---|---|---|---|
 | SET | 打开对话页 | 收起对话页，回首页 | 先退出 App，再打开对话页 |
-| MODE | 打开 App Store | 按住开始录音，松开结束并等待回复 | 退出当前 App |
+| MODE | 打开应用管理 | 按住开始录音，松开结束并等待回复 | 先退出当前 App，再打开应用管理 |
 | VOL− / VOL+ | 调小/调大音量并显示 HUD | 同左 | 同左 |
+
+应用管理页再按 MODE 会退出并回首页；对话页内 MODE 始终是按住说话，不会打开应用管理。
 
 音量键按下先走 10%，保持按住 400 ms 后进入连续调节，每 100 ms 调整 5%。四个键共用一条电阻分压 ADC 键盘，不支持同时按两个键当组合键。
 
@@ -301,29 +377,44 @@ Linux/macOS 把 `COM9` 换成 `/dev/ttyACM0` 或 `/dev/ttyUSB0`。常规 `flash`
 
 ### 4. 安装设备资产（完整体验必需）
 
-表情、WiFi App、相机 Skill、内置 App 和回退字模都已经烘焙在只读 SYSTEM 镜像里，**只 clone、编译、烧录就能开机使用**。唯一没有随固件提供的是 8.2 MB 的全量中/英/日/韩字模；有 SD 卡时把卡插到电脑，执行通用投放脚本：
+表情、WiFi App、相机 Skill、内置 App 和回退字模都已经烘焙在只读 SYSTEM 镜像里，**只 clone、编译、烧录就能开机使用**。没有随固件提供的是 8.2 MB 的全量中/英/日/韩字模；另外插 SD 后 flash 的 storage 分区不挂载，`light_switch` / `plan_mode` / `scheduled_task` 和 `static` 种子也不会自动出现。有 SD 卡时把卡插到电脑，执行通用投放脚本：
 
 ```powershell
 # -Root 可以是 SD 卡根、U 盘根，或任何准备作为 DATA 根的目录
 pwsh -File tools\provision_assets.ps1 -Root E:\
 ```
 
+当前 shell 没有 `python` 时，可加 `-SkipAppCheck` 跳过 App 包结构检查。
+
 脚本会复制：
 
 | 目录 | 内容 | 必要性 |
 | --- | --- | --- |
 | `fonts\esp-claw-cjk-regular.ttf` | 系统壳完整 CJK 字模（32,943 码点，中/英/日/韩、全角符号） | 必需 |
-| `fonts\NotoSansSC-Regular-sub.ttf` | Lua App 默认字体（GB2312 + LVGL 图标） | 可选 |
+| `fonts\NotoSansSC-Regular-sub.ttf` | Lua App 默认字体（GB2312 + LVGL 图标） | 建议 |
 | `fonts\NotoSansSC-CJK.ttf` | 旧版仅简体字模，兼容旧卡 | 可选 |
-| `emoji\` | 表情帧（SYSTEM 已有，DATA 优先） | 可选覆盖 |
+| `emoji\` | 表情帧（SYSTEM 已有，当前仍是 SYSTEM 优先） | 可选备份 |
 | `apps\wifi\` / `skills\camera_vision\` | 插件 App 与相机 Skill（SYSTEM 已有） | 可选覆盖 |
-| `skills\light_switch` / `plan_mode` / `scheduled_task`，`static\` | storage 分区种子资产；插 SD 后 storage 不挂载，需要复制到 DATA 根 | 建议 |
+| `skills\light_switch` / `plan_mode` / `scheduled_task`，`static\` | storage 分区种子资产；插 SD 后 storage 不挂载，需要复制到 DATA 根 | 功能需要 |
 
-脚本幂等，重复执行只会覆盖同名文件，并在结尾打印文件数和总字节数。资产总表和缺失时的降级行为见 [`assets/README.md`](./assets/README.md)。
+脚本幂等，重复执行只会覆盖同名文件，并在结尾打印文件数和总字节数。出卡前可以再跑一次完整性检查：
+
+```powershell
+pwsh -File tools\check_assets.ps1 -Root E:\ -Strict
+```
+
+仓库侧资产可以单独检查：
+
+```powershell
+pwsh -File tools\check_assets.ps1
+```
+
+资产总表、SD/DATA 必需项、SYSTEM 已烘焙项和缺失时的降级行为见 [`assets/README.md`](./assets/README.md)。
+
 
 代码不写死 `/sdcard`：字体路径按 `claw_paths` 先查 DATA 根、再查 SYSTEM 根。因此字体也可以放在任何 DATA 根下的 `fonts/`（有 SD 时是 SD 挂载点，没有 SD 时是 flash 的 `/fatfs`），或者放进只读 SYSTEM 镜像 `application/edge_agent/fatfs_image/system/fonts/`。注意 8.2 MB 放不进本板 4.2 MB 的 SYSTEM 分区；16 MB flash 双 OTA 布局也放不进 1.4 MB 的 storage 分区。若要“clone 后只 flash、不插 SD 卡也带完整字模”，需要 32 MB flash 布局（`partitions_32MB.csv`，storage 12 MB），把字体放到 `application/edge_agent/fatfs_image/storage/fonts/`，随 `idf.py flash` 一起烧进 storage 分区。
 
-也可以不进 SD：设备联网后在中控台 Files 页把字体上传到 DATA 的 `fonts/`，重启后系统壳会自动加载。字体来源、覆盖范围和重新生成方法见 [`assets/fonts/README.md`](./assets/fonts/README.md)。注意表情播放器仍硬编码 `/sdcard/emoji`，DATA 根不是 `/sdcard` 时会回退 SYSTEM 副本。
+也可以不进 SD：设备联网后在中控台 Files 页把字体上传到 DATA 的 `fonts/`，重启后系统壳会自动加载。字体来源、覆盖范围和重新生成方法见 [`assets/fonts/README.md`](./assets/fonts/README.md)。注意表情播放器当前先查 `/system/emoji`、再查 `/sdcard/emoji`，所以 SD 上的 emoji 副本不会覆盖 SYSTEM；要让 DATA 优先，需要把 `system_ui_emoji_create_locked()` 里的两个判断分支对调后重编译。
 
 ### 5. 首次配网
 
@@ -581,6 +672,7 @@ python -m py_compile tools\provision.py tools\gen_console_cert.py
 
 # 设备资产（字体 / emoji / Skill / 插件 App / storage 种子）
 pwsh -File tools\provision_assets.ps1 -Root <mounted-data-root>
+pwsh -File tools\check_assets.ps1 -Root <mounted-data-root> -Strict
 
 # 重新生成完整 CJK 字模（需要 Noto Sans SC + Nanum Gothic 两个 OFL 字体）
 python tools\font_full\build_font.py --help
@@ -598,7 +690,7 @@ python tools\font_full\build_font.py --help
 - [ ] 其他带 `lcd_brightness` / LEDC 背光通道的板子补硬件亮度控制；S31-Korvo-1 保持软件调光
 - [ ] 语音架构 A 方案：内核提供通用 `audio_transcribe` / `audio_tts`，录音/播放/UI 交给 Lua App
 - [ ] 继续把可迁移业务从系统壳拆成独立插件 App / Skill，保持内核可跟进上游
-- [x] 烧录 ESP32-S31-KORVO-1，替换 `docs/images/` 下的占位图为实机照片/截图
+- [x] 烧录 ESP32-S31-KORVO-1，替换 `docs/images/` 下的占位图为实机截图（首页/Launcher/对话/Wi‑Fi/App Store/中控台/安全页已完成，板卡照片与 AP 配网页待实拍）
 - [ ] 实机验收：captive portal 自动弹窗、mDNS、HTTPS 中控台、改密码
 - [ ] 语音实测：VAD 阈值、4ch 下混、ASR/LLM/TTS 分段延迟、连续 3 轮不串音
 - [ ] 多设备 mDNS：按 MAC 后缀生成 `esp-claw-xxxx.local`

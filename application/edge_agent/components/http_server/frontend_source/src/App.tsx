@@ -55,6 +55,9 @@ const FilesPage = lazy(() =>
 const WebImPage = lazy(() =>
   import('./pages/WebImPage').then((mod) => ({ default: mod.WebImPage })),
 );
+const ScreenPage = lazy(() =>
+  import('./pages/ScreenPage').then((mod) => ({ default: mod.ScreenPage })),
+);
 const SetupWizardPage = lazy(() =>
   import('./pages/SetupWizardPage').then((mod) => ({ default: mod.SetupWizardPage })),
 );
@@ -317,6 +320,9 @@ const App: Component = () => {
                       </Show>
                       <Show when={currentTab() === 'webim'}>
                         <WebImPage />
+                      </Show>
+                      <Show when={currentTab() === 'screen'}>
+                        <ScreenPage />
                       </Show>
                       <Show when={currentTab() === 'capabilities'}>
                         <CapabilitiesPage

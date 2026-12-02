@@ -84,6 +84,8 @@ claw_core_handle_t app_claw_get_core(void);
 esp_err_t app_claw_ui_start(void);
 /* Stop the foreground Lua display app and return to the system UI home page. */
 esp_err_t app_claw_stop_display_apps(void);
+/* Whether a launcher app with this registry id is currently running. */
+bool app_claw_is_app_active(const char *app_id);
 esp_err_t app_claw_set_network_status(bool sta_connected, const char *ap_ssid);
 
 #ifdef __cplusplus

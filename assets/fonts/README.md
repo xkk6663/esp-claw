@@ -12,6 +12,8 @@
 
 `NotoSansSC-CJK.ttf` 只作为旧 SD 卡的兼容候选，**不进入 git**（体积 7 MB 且被新字体完全覆盖）；本地保留时会被投放脚本一并复制，删除后系统壳自动跳过这一级。仓库只跟踪 `esp-claw-cjk-regular.ttf`、`NotoSansSC-Regular-sub.ttf`、本说明和授权文本，总约 11.4 MB。全部设备的静态资产清单见 [`../README.md`](../README.md)。
 
+投放后可用 `pwsh -File tools\check_assets.ps1` 校验仓库资产，或用 `pwsh -File tools\check_assets.ps1 -Root <DATA 根> -Strict` 校验 SD/U 盘目标。
+
 ## 放在哪里
 
 系统壳按路径 `fonts/esp-claw-cjk-regular.ttf` 依次查 `CLAW_PATH_DATA` 和 `CLAW_PATH_SYSTEM`。DATA 根由 `claw_paths` 在启动时决定：

@@ -21,7 +21,7 @@ FATFS long-name handling does not depend on code page 437:
 
 Copy this whole directory to the device DATA root (SD card `/sdcard/emoji`,
 or `/fatfs/emoji` without a card). The build also bakes a copy into
-`/system/emoji`; the player prefers the DATA copy and falls back to SYSTEM:
+`/system/emoji` from this same directory:
 
 ```text
 <DATA root>/emoji/
@@ -30,8 +30,13 @@ or `/fatfs/emoji` without a card). The build also bakes a copy into
   ...
 ```
 
+Important: the current player checks `/system/emoji` first and only falls back
+to `/sdcard/emoji`, so an SD copy is a backup/override candidate rather than the
+active source while SYSTEM contains the baked copy. To make DATA win, swap the
+two branches in `system_ui_emoji_create_locked()` and rebuild.
+
 The player in `components/common/system_ui/src/emoji_player.c` uses only
 `idle`, `wakeup`, `wait`, `speaking`, and `sad`; the rest are kept for later
-state mapping. It reads PNGs directly from `/sdcard/emoji` (with the SYSTEM
-fallback); no JSON parse and no pre-decode are needed for the first version.
+state mapping. It reads PNGs directly from the chosen root; no JSON parse and
+no pre-decode are needed for the first version.
 See [`../README.md`](../README.md) for the full asset and provisioning table.

@@ -11,7 +11,7 @@
  * 状态机：IDLE -> LISTENING -> THINKING -> SPEAKING -> IDLE
  * - VAD：检测到说话后，静音 600 ms 自动结束录音
  * - 打断：SPEAKING 时按 BOOT 立即停止播放
- * - 句级 TTS：回答按句切分，合成一句播一句，缩短首音延迟
+ * - 短回复整段 TTS，长回复按句合成，避免逐句 HTTP 请求造成长停顿
  */
 
 #include "voice_chat.h"
@@ -60,9 +60,13 @@
 #define READ_CHUNK_BYTES 640                 /* 20 ms @ 16 kHz mono 16-bit */
 #define MIN_RECORD_BYTES (SAMPLE_RATE * 2 / 4) /* 0.25 s */
 #define HTTP_TIMEOUT_MS 15000
+#define TTS_HTTP_TIMEOUT_MS 30000
 #define AGENT_TIMEOUT_MS 120000
 #define TTS_MAX_CHARS 400
-#define TTS_SENTENCE_MAX 120
+#define TTS_MAX_BYTES (TTS_MAX_CHARS * 3)
+/* Keep long replies in sentence-sized chunks, but never split at a comma:
+ * every extra TTS request adds several seconds of silence on this device. */
+#define TTS_SENTENCE_MAX TTS_MAX_BYTES
 #define VAD_RMS_THRESHOLD 500
 #define VAD_MIN_SPEECH_FRAMES 5
 #define VAD_SILENCE_FRAMES 30                /* 30 * 20 ms = 600 ms */
@@ -78,6 +82,8 @@ typedef struct {
     volatile voice_chat_state_t state;
     volatile bool interrupt;
     volatile bool running;
+    TaskHandle_t task;
+    bool caps_stack;
     QueueHandle_t cmd_q;
     audio_capture_sub_handle_t sub;
     size_t rec_bytes;
@@ -192,14 +198,16 @@ static esp_err_t buf_append(buf_t *b, const void *src, size_t n)
 }
 
 static void stop_playback(void);
+static bool voice_cmd_send(voice_cmd_t cmd);
 
 static esp_err_t http_post(const char *url, const char *auth, const char *ctype,
-                           const uint8_t *body, size_t body_len, buf_t *out, int *status)
+                           const uint8_t *body, size_t body_len, int timeout_ms,
+                           buf_t *out, int *status)
 {
     esp_http_client_config_t cfg = {
         .url = url,
         .method = HTTP_METHOD_POST,
-        .timeout_ms = HTTP_TIMEOUT_MS,
+        .timeout_ms = timeout_ms,
         .buffer_size = 4096,
         .buffer_size_tx = 4096,
         .crt_bundle_attach = esp_crt_bundle_attach,
@@ -250,12 +258,12 @@ done:
     return err;
 }
 
-static esp_err_t http_get(const char *url, buf_t *out, int *status)
+static esp_err_t http_get(const char *url, int timeout_ms, buf_t *out, int *status)
 {
     esp_http_client_config_t cfg = {
         .url = url,
         .method = HTTP_METHOD_GET,
-        .timeout_ms = HTTP_TIMEOUT_MS,
+        .timeout_ms = timeout_ms,
         .buffer_size = 4096,
         .crt_bundle_attach = esp_crt_bundle_attach,
     };
@@ -488,7 +496,7 @@ static esp_err_t transcribe(const app_config_t *cfg, const uint8_t *pcm, size_t 
 
     buf_t resp = {0};
     int status = 0;
-    esp_err_t err = http_post(url, auth, ctype, s_voice.body, body_len, &resp, &status);
+    esp_err_t err = http_post(url, auth, ctype, s_voice.body, body_len, HTTP_TIMEOUT_MS, &resp, &status);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "ASR request failed: %s", esp_err_to_name(err));
         free(resp.data);
@@ -593,7 +601,10 @@ static void asr_publish_draft(void)
     char raw[ASR_TEXT_MAX];
     xSemaphoreTake(s_asr_lock, portMAX_DELAY);
     s_voice.asr_dirty = false;
-    snprintf(raw, sizeof(raw), "%s%s", s_asr_final, s_asr_partial);
+    size_t used = strlcpy(raw, s_asr_final, sizeof(raw));
+    if (used < sizeof(raw) - 1) {
+        strlcpy(raw + used, s_asr_partial, sizeof(raw) - used);
+    }
     xSemaphoreGive(s_asr_lock);
 
     if (!raw[0] || strcmp(raw, s_asr_last_draft) == 0) {
@@ -1011,12 +1022,19 @@ static bool asr_stream_finish_wait(void)
 static void sanitize_for_tts(const char *in, char *out, size_t out_size)
 {
     size_t o = 0;
-    for (size_t i = 0; in[i] && o + 1 < out_size && o < TTS_MAX_CHARS; i++) {
+    size_t chars = 0;
+    for (size_t i = 0; in[i] && o + 1 < out_size; i++) {
         char c = in[i];
         if (c == '*' || c == '`' || c == '#' || c == '_' || c == '>' || c == '|') {
             continue;
         }
+        if (chars >= TTS_MAX_CHARS && (((unsigned char)c & 0xC0) != 0x80)) {
+            break;
+        }
         out[o++] = c;
+        if (((unsigned char)c & 0xC0) != 0x80) {
+            chars++;
+        }
     }
     out[o] = '\0';
 }
@@ -1088,6 +1106,9 @@ static void sanitize_for_display(const char *in, char *out, size_t out_size)
 
 
 /* ------------------------------------------------------------------ TTS stream */
+/* Whole-WAV playback is the stable path after mixer pacing was added. Set to
+ * 1 only when re-testing the SSE path. */
+#define VOICE_CHAT_TTS_STREAM 0
 #define TTS_SSE_BUFFER_MAX (96 * 1024)
 
 static size_t tts_mixer_write_all(const uint8_t *data, size_t len)
@@ -1114,7 +1135,85 @@ static size_t tts_mixer_write_all(const uint8_t *data, size_t len)
     return total;
 }
 
-static int tts_sse_handle_event(const char *event, size_t *audio_bytes, bool *finished)
+/* Hold the first 800 ms of synthesized speech before touching the mixer. The
+ * mixer is a real-time consumer; without this cushion every network jitter
+ * becomes a zero-filled gap and the reply sounds stuttering. */
+#define TTS_STREAM_PREBUFFER_MS 800
+#define TTS_STREAM_PREBUFFER_BYTES \
+    ((SAMPLE_RATE * CHANNELS * (BITS_PER_SAMPLE / 8) * TTS_STREAM_PREBUFFER_MS) / 1000)
+#define TTS_STREAM_PREBUFFER_CAP (TTS_STREAM_PREBUFFER_BYTES * 2)
+
+typedef struct {
+    uint8_t *buf;
+    size_t len;
+    size_t cap;
+    bool started;
+} tts_stream_prebuffer_t;
+
+static size_t tts_prebuffer_emit(tts_stream_prebuffer_t *pb)
+{
+    if (!pb || !pb->buf || pb->len == 0) {
+        return 0;
+    }
+    size_t written = tts_mixer_write_all(pb->buf, pb->len);
+    if (written == pb->len) {
+        pb->len = 0;
+    } else if (written > 0) {
+        memmove(pb->buf, pb->buf + written, pb->len - written);
+        pb->len -= written;
+    }
+    return written;
+}
+
+static bool tts_prebuffer_push(tts_stream_prebuffer_t *pb, const uint8_t *data,
+                               size_t len, size_t *written_out)
+{
+    *written_out = 0;
+    if (!pb || !pb->buf || len == 0) {
+        return false;
+    }
+    if (pb->started) {
+        *written_out = tts_mixer_write_all(data, len);
+        return *written_out == len;
+    }
+
+    if (len > pb->cap - pb->len) {
+        *written_out += tts_prebuffer_emit(pb);
+        if (pb->len > 0) {
+            return false;
+        }
+        pb->started = true;
+        size_t direct = tts_mixer_write_all(data, len);
+        *written_out += direct;
+        return direct == len;
+    }
+
+    memcpy(pb->buf + pb->len, data, len);
+    pb->len += len;
+    if (pb->len < TTS_STREAM_PREBUFFER_BYTES) {
+        return true;
+    }
+
+    *written_out += tts_prebuffer_emit(pb);
+    if (pb->len > 0) {
+        return false;
+    }
+    pb->started = true;
+    return true;
+}
+
+static bool tts_prebuffer_flush(tts_stream_prebuffer_t *pb, size_t *written_out)
+{
+    *written_out = 0;
+    if (!pb || !pb->buf || pb->len == 0) {
+        return true;
+    }
+    *written_out = tts_prebuffer_emit(pb);
+    return pb->len == 0;
+}
+
+static int tts_sse_handle_event(const char *event, tts_stream_prebuffer_t *pb,
+                                size_t *audio_bytes, bool *finished)
 {
     cJSON *root = cJSON_Parse(event);
     if (!root) {
@@ -1145,9 +1244,10 @@ static int tts_sse_handle_event(const char *event, size_t *audio_bytes, bool *fi
             out_len--;
         }
         if (out_len > 0) {
-            size_t written = tts_mixer_write_all(raw, out_len);
+            size_t written = 0;
+            bool ok = tts_prebuffer_push(pb, raw, out_len, &written);
             *audio_bytes += written;
-            if (written != out_len) {
+            if (!ok) {
                 rc = s_voice.interrupt ? 1 : -1;
             }
         }
@@ -1168,7 +1268,7 @@ static int tts_sse_handle_event(const char *event, size_t *audio_bytes, bool *fi
  * service returned no audio (caller may fall back), -1 on a hard failure. */
 static int tts_stream_play(const app_config_t *cfg, const char *text)
 {
-    char clean[TTS_MAX_CHARS + 1];
+    char clean[TTS_MAX_BYTES + 1];
     sanitize_for_tts(text, clean, sizeof(clean));
     if (!clean[0]) {
         return 0;
@@ -1265,6 +1365,19 @@ static int tts_stream_play(const app_config_t *cfg, const char *text)
         return -1;
     }
 
+    tts_stream_prebuffer_t pb = {
+        .buf = ps_malloc(TTS_STREAM_PREBUFFER_CAP),
+        .cap = TTS_STREAM_PREBUFFER_CAP,
+    };
+    if (!pb.buf) {
+        ESP_LOGW(TAG, "TTS prebuffer allocation failed, falling back to whole WAV");
+        free(line);
+        free(event);
+        esp_http_client_close(client);
+        esp_http_client_cleanup(client);
+        return 0;
+    }
+
     size_t line_len = 0;
     size_t event_len = 0;
     size_t audio_bytes = 0;
@@ -1297,7 +1410,7 @@ static int tts_stream_play(const app_config_t *cfg, const char *text)
                 if (line_len == 0) {
                     if (event_len > 0) {
                         event[event_len] = '\0';
-                        int rc = tts_sse_handle_event(event, &audio_bytes, &finished);
+                        int rc = tts_sse_handle_event(event, &pb, &audio_bytes, &finished);
                         event_len = 0;
                         if (rc != 0) {
                             result = audio_bytes ? 1 : -1;
@@ -1335,10 +1448,18 @@ static int tts_stream_play(const app_config_t *cfg, const char *text)
 
     if (event_len > 0) {
         event[event_len] = '\0';
-        (void)tts_sse_handle_event(event, &audio_bytes, &finished);
+        (void)tts_sse_handle_event(event, &pb, &audio_bytes, &finished);
     }
 
 stream_done:
+    if (!s_voice.interrupt) {
+        size_t flushed = 0;
+        if (!tts_prebuffer_flush(&pb, &flushed)) {
+            result = audio_bytes ? 1 : -1;
+        }
+        audio_bytes += flushed;
+    }
+    free(pb.buf);
     free(line);
     free(event);
     esp_http_client_close(client);
@@ -1359,7 +1480,7 @@ stream_done:
 static esp_err_t synthesize_one(const app_config_t *cfg, const char *text, int index,
                                 char *path, size_t path_size)
 {
-    char clean[TTS_MAX_CHARS + 1];
+    char clean[TTS_MAX_BYTES + 1];
     sanitize_for_tts(text, clean, sizeof(clean));
     if (!clean[0]) {
         return ESP_ERR_INVALID_ARG;
@@ -1372,7 +1493,9 @@ static esp_err_t synthesize_one(const app_config_t *cfg, const char *text, int i
         cJSON_Delete(input);
         return ESP_ERR_NO_MEM;
     }
-    const char *fmt = cfg->tts_format[0] ? cfg->tts_format : "mp3";
+    /* play_wav_direct is the only reliable local playback path on this board;
+     * force WAV instead of inheriting the legacy mp3 default. */
+    const char *fmt = "wav";
     cJSON_AddStringToObject(root, "model", cfg->tts_model[0] ? cfg->tts_model : "qwen-audio-3.1-tts-flash");
     cJSON_AddStringToObject(input, "text", clean);
     if (cfg->tts_voice[0]) {
@@ -1396,8 +1519,12 @@ static esp_err_t synthesize_one(const app_config_t *cfg, const char *text, int i
 
     buf_t resp = {0};
     int status = 0;
-    esp_err_t err = http_post(url, auth, "application/json", (const uint8_t *)body, strlen(body), &resp, &status);
+    TickType_t t0 = xTaskGetTickCount();
+    esp_err_t err = http_post(url, auth, "application/json", (const uint8_t *)body, strlen(body), TTS_HTTP_TIMEOUT_MS, &resp, &status);
+    unsigned elapsed_ms = (unsigned)pdTICKS_TO_MS(xTaskGetTickCount() - t0);
     cJSON_free(body);
+    ESP_LOGI(TAG, "TTS HTTP done: status=%d body=%u elapsed=%u ms",
+             status, (unsigned)resp.len, elapsed_ms);
     if (s_voice.interrupt) {
         free(resp.data);
         return ESP_ERR_INVALID_STATE;
@@ -1450,7 +1577,7 @@ static esp_err_t synthesize_one(const app_config_t *cfg, const char *text, int i
     } else if (cJSON_IsString(url_item) && url_item->valuestring && url_item->valuestring[0]) {
         buf_t dl = {0};
         int st = 0;
-        if (http_get(url_item->valuestring, &dl, &st) == ESP_OK && st == 200 && dl.data) {
+        if (http_get(url_item->valuestring, TTS_HTTP_TIMEOUT_MS, &dl, &st) == ESP_OK && st == 200 && dl.data) {
             if (strcmp(fmt, "wav") == 0) {
                 uint8_t *audio = (uint8_t *)dl.data;
                 size_t audio_len = dl.len;
@@ -1557,10 +1684,13 @@ static bool play_wav_direct(const char *path)
     size_t got = fread(data, 1, (size_t)file_size, f);
     fclose(f);
 
-    wav_info_t info;
+    wav_info_t info = {0};
     if (got < 44 || !wav_parse(data, got, &info) ||
         info.format != 1 || info.channels != 1 || info.bits != 16 ||
         info.sample_rate != SAMPLE_RATE) {
+        ESP_LOGE(TAG, "direct wav unsupported: fmt=%u ch=%u bits=%u rate=%u",
+                 (unsigned)info.format, (unsigned)info.channels,
+                 (unsigned)info.bits, (unsigned)info.sample_rate);
         free(data);
         return false;
     }
@@ -1576,7 +1706,7 @@ static bool play_wav_direct(const char *path)
         size_t chunk = remaining > 640 ? 640 : remaining; /* 20 ms at 16 kHz */
         size_t written = audio_mixer_track_write(s_voice.track, pcm, chunk);
         if (written == 0) {
-            /* The 64-frame ring can run dry for a moment under Wi-Fi/UI load.
+            /* The 128-frame ring can still run dry under Wi-Fi/UI load.
              * Keep feeding it instead of truncating the sentence. */
             if (pdTICKS_TO_MS(xTaskGetTickCount() - last_progress) >= 10000) {
                 played = false;
@@ -1588,6 +1718,13 @@ static bool play_wav_direct(const char *path)
         last_progress = xTaskGetTickCount();
         pcm += written;
         remaining -= written;
+    }
+    audio_mixer_track_status_t st = {0};
+    if (audio_mixer_track_get_status(s_voice.track, &st) == ESP_OK) {
+        ESP_LOGI(TAG, "direct wav mixer: queued=%u/%u consumed=%llu missing=%llu",
+                 (unsigned)st.queued_bytes, (unsigned)st.capacity_bytes,
+                 (unsigned long long)st.consumed_frames,
+                 (unsigned long long)st.missing_frames);
     }
     ESP_LOGI(TAG, "direct wav done: played=%d remaining=%u interrupt=%d", (int)played, (unsigned)remaining, (int)s_voice.interrupt);
     free(data);
@@ -1687,17 +1824,18 @@ static const char *next_sentence(const char *p, char *out, size_t out_size)
         if ((c == '.' || c == '?' || c == '!') && (*p == ' ' || *p == '\0' || *p == '\n')) {
             break;
         }
-        /* 。(E3 80 82) 、(E3 80 81) */
+        /* 。(E3 80 82) only: don't split at 、or ，, because each split becomes
+         * another TTS HTTP request and a multi-second gap in playback. */
         if (c == 0xE3 && (unsigned char)p[0] == 0x80 &&
-            ((unsigned char)p[1] == 0x82 || (unsigned char)p[1] == 0x81)) {
+            (unsigned char)p[1] == 0x82) {
             out[o++] = *p++;
             out[o++] = *p++;
             break;
         }
-        /* ，(EF BC 8C) ！(EF BC 81) ？(EF BC 9F) */
+        /* ！(EF BC 81) ？(EF BC 9F); leave ，(EF BC 8C) inside the chunk. */
         if (c == 0xEF && (unsigned char)p[0] == 0xBC) {
             unsigned char t = (unsigned char)p[1];
-            if (t == 0x8C || t == 0x81 || t == 0x9F) {
+            if (t == 0x81 || t == 0x9F) {
                 out[o++] = *p++;
                 out[o++] = *p++;
                 break;
@@ -1719,19 +1857,21 @@ static void speak_reply(const app_config_t *cfg, const char *reply)
     char path[128];
     int index = 0;
 
-    /* Synthesize the whole short reply in one request: per-sentence TTS
-     * creates multi-second gaps between sentences on this device. */
-    if (strlen(reply) <= TTS_MAX_CHARS * 3) {
-        /* Stream PCM straight into the mixer: first audio starts as soon as
-         * the first sentence chunk is synthesized, rather than after the
-         * whole WAV has been generated and downloaded. */
-        int streamed = tts_stream_play(cfg, reply);
-        if (streamed > 0) {
-            return;
-        }
-        if (streamed < 0) {
-            ESP_LOGW(TAG, "streaming TTS failed");
-            return;
+    /* Synthesize the whole short reply in one request. Per-sentence TTS
+     * creates multi-second gaps between sentences on this device. The stream
+     * switch is deliberately checked separately: when streaming is disabled
+     * (the default), we must still take this whole-WAV path instead of falling
+     * through to the sentence loop. */
+    if (strlen(reply) <= TTS_MAX_BYTES) {
+        ESP_LOGI(TAG, "TTS whole reply: %u bytes", (unsigned)strlen(reply));
+        if (VOICE_CHAT_TTS_STREAM) {
+            int streamed = tts_stream_play(cfg, reply);
+            if (streamed > 0) {
+                return;
+            }
+            if (streamed < 0) {
+                ESP_LOGW(TAG, "streaming TTS failed, falling back to WAV");
+            }
         }
         esp_err_t err = synthesize_one(cfg, reply, 0, path, sizeof(path));
         if (err == ESP_OK) {
@@ -1850,7 +1990,7 @@ static void poll_recording(void)
                    (now - s_voice.rec_start) >= pdMS_TO_TICKS(MAX_RECORD_SECONDS * 1000);
     if (vad_end || timeout) {
         ESP_LOGI(TAG, "auto stop (%s)", vad_end ? "vad" : "timeout");
-        xQueueSend(s_voice.cmd_q, &(voice_cmd_t){VOICE_CMD_END}, 0);
+        (void)voice_cmd_send(VOICE_CMD_END);
     }
 }
 
@@ -2010,11 +2150,16 @@ static void voice_task(void *arg)
     while (s_voice.running) {
         if (xQueueReceive(s_voice.cmd_q, &cmd, pdMS_TO_TICKS(20)) == pdTRUE) {
             switch (cmd) {
-            case VOICE_CMD_BEGIN:
-                if (start_recording() != ESP_OK) {
+            case VOICE_CMD_BEGIN: {
+                esp_err_t begin_err = start_recording();
+                if (begin_err != ESP_OK) {
+                    ESP_LOGW(TAG, "start recording failed: %s (state=%s)",
+                             esp_err_to_name(begin_err),
+                             voice_chat_state_name(s_voice.state));
                     s_voice.ptt_active = false;
                 }
                 break;
+            }
             case VOICE_CMD_END:
                 if (s_voice.state == VOICE_CHAT_LISTENING) {
                     finish_and_process();
@@ -2036,7 +2181,11 @@ static void voice_task(void *arg)
         audio_capture_close_subscriber(s_voice.sub);
         s_voice.sub = NULL;
     }
-    vTaskDelete(NULL);
+    if (s_voice.caps_stack) {
+        vTaskDeleteWithCaps(NULL);
+    } else {
+        vTaskDelete(NULL);
+    }
 }
 
 /* ------------------------------------------------------------------ capability */
@@ -2119,6 +2268,33 @@ const char *voice_chat_state_name(voice_chat_state_t state)
     }
 }
 
+static void voice_chat_cleanup_start(void)
+{
+    s_voice.running = false;
+    s_voice.state = VOICE_CHAT_IDLE;
+    s_voice.task = NULL;
+    s_voice.caps_stack = false;
+    if (s_voice.player) {
+        (void)audio_playback_stop(s_voice.player);
+        audio_playback_delete(s_voice.player);
+        s_voice.player = NULL;
+    }
+    if (s_voice.track) {
+        (void)audio_mixer_close_track(s_voice.track);
+        s_voice.track = NULL;
+    }
+    if (s_voice.cmd_q) {
+        vQueueDelete(s_voice.cmd_q);
+        s_voice.cmd_q = NULL;
+    }
+    free(s_voice.pcm);
+    free(s_voice.wav);
+    free(s_voice.body);
+    s_voice.pcm = NULL;
+    s_voice.wav = NULL;
+    s_voice.body = NULL;
+}
+
 esp_err_t voice_chat_start(void)
 {
     if (s_voice.running) {
@@ -2129,19 +2305,49 @@ esp_err_t voice_chat_start(void)
     s_voice.body = ps_malloc(MAX_PCM_BYTES + 1024);
     if (!s_voice.pcm || !s_voice.wav || !s_voice.body) {
         ESP_LOGE(TAG, "PSRAM allocation failed");
+        voice_chat_cleanup_start();
         return ESP_ERR_NO_MEM;
     }
     s_voice.cmd_q = xQueueCreate(8, sizeof(voice_cmd_t));
     if (!s_voice.cmd_q) {
+        voice_chat_cleanup_start();
         return ESP_ERR_NO_MEM;
     }
     if (init_audio_output() != ESP_OK) {
         ESP_LOGE(TAG, "audio output init failed, voice disabled");
+        voice_chat_cleanup_start();
         return ESP_ERR_INVALID_STATE;
     }
     s_voice.state = VOICE_CHAT_IDLE;
     s_voice.running = true;
-    xTaskCreate(voice_task, "voice_chat", 32768, NULL, 4, NULL);
+    s_voice.task = NULL;
+    s_voice.caps_stack = true;
+    BaseType_t created = xTaskCreateWithCaps(voice_task, "voice_chat", 32768, NULL, 4,
+                                             &s_voice.task,
+                                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (created != pdPASS) {
+        s_voice.caps_stack = false;
+        created = xTaskCreate(voice_task, "voice_chat", 24576, NULL, 4, &s_voice.task);
+        if (created == pdPASS) {
+            ESP_LOGW(TAG, "voice task fell back to internal 24 KB stack");
+        }
+    }
+    if (created != pdPASS) {
+        created = xTaskCreate(voice_task, "voice_chat", 16384, NULL, 4, &s_voice.task);
+        if (created == pdPASS) {
+            ESP_LOGW(TAG, "voice task fell back to internal 16 KB stack");
+        }
+    }
+    if (created != pdPASS) {
+        ESP_LOGE(TAG, "voice task create failed: internal largest=%u free=%u psram free=%u",
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+        s_voice.running = false;
+        voice_chat_cleanup_start();
+        return ESP_ERR_NO_MEM;
+    }
+    ESP_LOGI(TAG, "voice task stack: %s", s_voice.caps_stack ? "PSRAM 32 KB" : "internal fallback");
 #if VOICE_CHAT_PTT_ENABLED
     xTaskCreate(button_task, "voice_btn", 4096, NULL, 3, NULL);
 #endif
@@ -2186,13 +2392,30 @@ void voice_chat_set_tts_enabled(bool enabled)
     }
 }
 
+static bool voice_cmd_send(voice_cmd_t cmd)
+{
+    if (!s_voice.cmd_q || !s_voice.task) {
+        return false;
+    }
+    if (xQueueSend(s_voice.cmd_q, &cmd, 0) == pdTRUE) {
+        return true;
+    }
+
+    /* One stalled turn must not wedge the button forever: discard the oldest
+     * queued command and keep the newest user intent. */
+    voice_cmd_t stale;
+    if (xQueueReceive(s_voice.cmd_q, &stale, 0) != pdTRUE) {
+        return false;
+    }
+    return xQueueSend(s_voice.cmd_q, &cmd, 0) == pdTRUE;
+}
+
 esp_err_t voice_chat_begin(void)
 {
-    if (!s_voice.cmd_q) {
+    if (!s_voice.cmd_q || !s_voice.task) {
         return ESP_ERR_INVALID_STATE;
     }
-    voice_cmd_t cmd = VOICE_CMD_BEGIN;
-    bool ok = xQueueSend(s_voice.cmd_q, &cmd, 0) == pdTRUE;
+    bool ok = voice_cmd_send(VOICE_CMD_BEGIN);
     if (ok) {
         /* MODE is held: poll_recording must not VAD-end a paused sentence. */
         s_voice.ptt_active = true;
@@ -2202,11 +2425,10 @@ esp_err_t voice_chat_begin(void)
 
 esp_err_t voice_chat_end(void)
 {
-    if (!s_voice.cmd_q) {
+    if (!s_voice.cmd_q || !s_voice.task) {
         return ESP_ERR_INVALID_STATE;
     }
-    voice_cmd_t cmd = VOICE_CMD_END;
-    bool ok = xQueueSend(s_voice.cmd_q, &cmd, 0) == pdTRUE;
+    bool ok = voice_cmd_send(VOICE_CMD_END);
     if (ok) {
         s_voice.ptt_active = false;
     }
@@ -2217,8 +2439,7 @@ void voice_chat_interrupt(void)
 {
     s_voice.interrupt = true;
     if (s_voice.cmd_q) {
-        voice_cmd_t cmd = VOICE_CMD_INTERRUPT;
-        xQueueSend(s_voice.cmd_q, &cmd, 0);
+        (void)voice_cmd_send(VOICE_CMD_INTERRUPT);
     }
 }
 

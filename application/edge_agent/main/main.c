@@ -484,8 +484,9 @@ static void main_mode_voice_key_callback(bool pressed)
             ESP_LOGD(TAG, "chat page not shown: %s", esp_err_to_name(show_err));
         }
         if (voice_chat_get_state() == VOICE_CHAT_SPEAKING) {
+            /* Barge-in: stop the current reply, then start a new utterance on
+             * the same press instead of forcing the user to press twice. */
             voice_chat_interrupt();
-            return;
         }
     }
     esp_err_t err = pressed ? voice_chat_begin() : voice_chat_end();

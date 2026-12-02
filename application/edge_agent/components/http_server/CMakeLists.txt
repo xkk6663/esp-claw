@@ -55,6 +55,7 @@ set(http_server_srcs
     "http_server_config_api.c"
     "http_server_lua_modules_api.c"
     "http_server_status_api.c"
+    "http_server_screen_api.c"
     "http_server_files_api.c"
     "http_server_wechat_api.c"
     "http_server_webim_api.c"
@@ -66,6 +67,8 @@ set(http_server_srcs
 set(http_server_requires
     app_config
     app_claw
+    display_service
+    esp_driver_jpeg
     esp_http_server
     esp_https_server
     espressif__cjson

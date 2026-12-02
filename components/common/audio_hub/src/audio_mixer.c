@@ -32,7 +32,9 @@ static const char *TAG = "audio_mixer";
 #define AUDIO_MIXER_TASK_STACK        4096
 #define AUDIO_MIXER_TRACK_ROLE_COUNT  2
 #define AUDIO_MIXER_CODEC_DEVICE_NAME "audio_dac"
-#define AUDIO_MIXER_RING_FRAMES       64
+/* 128 frames = 2.56 s at 20 ms/frame. The TTS producer arrives over Wi-Fi,
+ * so a 1.28 s ring still let the consumer reach zero during small stalls. */
+#define AUDIO_MIXER_RING_FRAMES       128
 /* Cap on how long a producer will block if the mixer task stalls. */
 #define AUDIO_MIXER_WRITE_TIMEOUT_MS  500
 #define AUDIO_MIXER_IO_RETRY_MS        5
@@ -181,8 +183,10 @@ static void mixer_task(void *arg)
 {
     struct audio_mixer_t *m = (struct audio_mixer_t *)arg;
     const uint32_t frame_ms = m->cfg.frame_ms;
+    const TickType_t frame_period = pdMS_TO_TICKS(frame_ms);
 
     while (m->running) {
+        TickType_t frame_start = xTaskGetTickCount();
         bool sys_had_data = mixer_drain_track(m, AUDIO_MIXER_TRACK_SYSTEM, m->scratch_system, m->frame_bytes);
         (void)mixer_drain_track(m, AUDIO_MIXER_TRACK_APP, m->scratch_app, m->frame_bytes);
 
@@ -193,7 +197,7 @@ static void mixer_task(void *arg)
         esp_ae_err_t aerr = esp_ae_mixer_process(m->ae_mixer, m->samples_per_frame, in_samples, m->scratch_out);
         if (aerr != ESP_AE_ERR_OK) {
             ESP_LOGE(TAG, "mixer_process failed: %d", (int)aerr);
-            vTaskDelay(pdMS_TO_TICKS(frame_ms));
+            vTaskDelay(frame_period);
             continue;
         }
 
@@ -215,6 +219,14 @@ static void mixer_task(void *arg)
                 m->app_ducked = false;
                 esp_ae_mixer_set_mode(m->ae_mixer, 1, ESP_AE_MIXER_MODE_FADE_DOWNWARD);
             }
+        }
+
+        /* The codec write is expected to block for one 20 ms frame. If a board
+         * driver returns early, the mixer would drain the APP ring faster than
+         * real time and starve the ring. Keep the consumer at frame_ms cadence. */
+        TickType_t elapsed = xTaskGetTickCount() - frame_start;
+        if (frame_period > 0 && elapsed < frame_period) {
+            vTaskDelay(frame_period - elapsed);
         }
     }
 

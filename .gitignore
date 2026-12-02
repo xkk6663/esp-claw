@@ -1,7 +1,10 @@
 # Build output
 build/
+build_s/
+application/edge_agent/build_s/
 tmp/
 releases/
+sd_stage/
 
 # Font generation intermediates
 tools/font_full/.build/
@@ -29,6 +32,7 @@ managed_components/
 .clangd
 *.swp
 *.swo
+*.lnk
 *~
 
 # Environment

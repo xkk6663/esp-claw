@@ -134,6 +134,7 @@ The firmware uses two logical filesystem roots, configured at boot through `claw
 - Component test apps live under `components/claw_modules/*/test_apps/`.
 - Lua module tests live beside modules under `components/lua_modules/<module>/test/` with descriptive names such as `json_roundtrip.lua`.
 - Embedded frontend changes should run `cd application/edge_agent/components/http_server/frontend_source && pnpm build` and `pnpm typecheck`.
+- Asset or SD provisioning changes should run `pwsh -File tools/check_assets.ps1`; verify a staged DATA root with `pwsh -File tools/check_assets.ps1 -Root <stage> -Strict`.
 
 ## Common File Locations
 

@@ -150,6 +150,7 @@ static esp_err_t http_server_register_all_routes(httpd_handle_t server)
     ESP_RETURN_ON_ERROR(http_server_register_lua_modules_routes(server), TAG, "Failed to register Lua module routes");
     ESP_RETURN_ON_ERROR(http_server_register_config_routes(server), TAG, "Failed to register config routes");
     ESP_RETURN_ON_ERROR(http_server_register_status_routes(server), TAG, "Failed to register status routes");
+    ESP_RETURN_ON_ERROR(http_server_register_screen_routes(server), TAG, "Failed to register screen routes");
     ESP_RETURN_ON_ERROR(http_server_register_files_routes(server), TAG, "Failed to register files routes");
 #if CONFIG_APP_CLAW_LUA_MODULE_HTTP_SERVER
     ESP_RETURN_ON_ERROR(http_server_register_lua_app_routes(server), TAG, "Failed to register Lua app routes");

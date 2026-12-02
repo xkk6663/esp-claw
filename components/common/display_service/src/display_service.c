@@ -1029,6 +1029,37 @@ void display_service_unlock(void)
     esp_lv_adapter_unlock();
 }
 
+lv_draw_buf_t *display_service_capture_rgb565(void)
+{
+#if LV_USE_SNAPSHOT
+    lv_draw_buf_t *draw_buf = NULL;
+
+    if (!s_display.started || s_display.display == NULL) {
+        return NULL;
+    }
+    if (s_display.dummy_draw_enabled) {
+        /* A RAW session draws straight into the panel, so LVGL has no frame. */
+        return NULL;
+    }
+    if (display_service_lock() != ESP_OK) {
+        ESP_LOGW(TAG, "capture: display lock timeout");
+        return NULL;
+    }
+    lv_obj_t *screen = lv_display_get_screen_active(s_display.display);
+    if (screen != NULL) {
+        draw_buf = lv_snapshot_take(screen, LV_COLOR_FORMAT_RGB565);
+        if (draw_buf == NULL) {
+            ESP_LOGW(TAG, "capture: snapshot failed");
+        }
+    }
+    display_service_unlock();
+    return draw_buf;
+#else
+    ESP_LOGW(TAG, "capture: LV_USE_SNAPSHOT is disabled");
+    return NULL;
+#endif
+}
+
 esp_err_t display_service_add_touch_observer(display_service_touch_observer_cb_t cb,
                                              void *user_ctx,
                                              display_service_touch_observer_handle_t *ret_handle)

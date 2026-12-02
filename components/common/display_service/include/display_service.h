@@ -136,6 +136,19 @@ bool display_service_exclusive_allows_system_overlay(void);
 esp_err_t display_service_lock(void);
 void display_service_unlock(void);
 
+/**
+ * @brief Snapshot the LVGL screen into a newly allocated RGB565 draw buffer.
+ *
+ * The capture runs under the display service lock, so it may be called from any
+ * task. It reflects what LVGL is currently presenting. While an exclusive RAW
+ * session (e.g. a `display` Lua app) owns the panel there is no LVGL frame to
+ * read, and NULL is returned.
+ *
+ * @return draw buffer owned by the caller (release with lv_draw_buf_destroy),
+ *         or NULL when the display is not running or a RAW session is active.
+ */
+lv_draw_buf_t *display_service_capture_rgb565(void);
+
 /* Touch observers are independent subscribers; unregister with the returned handle. */
 esp_err_t display_service_add_touch_observer(display_service_touch_observer_cb_t cb,
                                              void *user_ctx,

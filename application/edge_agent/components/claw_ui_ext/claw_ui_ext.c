@@ -22,9 +22,11 @@ static const char *TAG = "claw_ui_ext";
 #define CLAW_UI_VOLUME_REPEAT_STEP_PERCENT  5
 #define CLAW_UI_VOLUME_REPEAT_DELAY_MS     400
 #define CLAW_UI_VOLUME_REPEAT_PERIOD_MS    100
+#define CLAW_UI_APP_STORE_ID               "app_store"
 
 struct claw_ui_ext_t {
     claw_ui_ext_stop_display_fn stop_display;
+    claw_ui_ext_app_active_fn is_app_active;
     claw_ui_ext_voice_key_fn voice_key;
     TimerHandle_t volume_repeat_timer;
     int volume_repeat_delta;
@@ -180,11 +182,27 @@ static void claw_ui_ext_handle_mode_key(claw_ui_ext_handle_t handle, btn_evt_t e
             }
             handle->mode_voice_active = true;
             handle->voice_key(true);
-        } else if (system_ui_is_home_active()) {
-            (void)system_ui_show_app_store();
-        } else {
-            claw_ui_ext_stop_display(handle);
+            return;
         }
+
+        /* MODE outside the chat page toggles the app-management screen: open
+         * it when idle, close it when App Store is already running. */
+        if (handle->is_app_active && handle->is_app_active(CLAW_UI_APP_STORE_ID)) {
+            claw_ui_ext_stop_display(handle);
+            (void)system_ui_show_home();
+            return;
+        }
+        if (handle->mode_voice_active) {
+            handle->mode_voice_active = false;
+            if (handle->voice_key) {
+                handle->voice_key(false);
+            }
+        }
+        if (!system_ui_is_home_active()) {
+            claw_ui_ext_stop_display(handle);
+            (void)system_ui_show_home();
+        }
+        (void)system_ui_show_app_store();
     } else if (evt == BTN_EVT_PRESS_UP || evt == BTN_EVT_PRESS_END) {
         if (handle->mode_voice_active) {
             handle->mode_voice_active = false;
@@ -252,6 +270,7 @@ esp_err_t claw_ui_ext_create(const claw_ui_ext_config_t *config,
         return ESP_ERR_NO_MEM;
     }
     handle->stop_display = config->stop_display;
+    handle->is_app_active = config->is_app_active;
     s_active = handle;
     *ret_handle = handle;
     return ESP_OK;

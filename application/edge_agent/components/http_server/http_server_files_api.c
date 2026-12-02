@@ -16,24 +16,52 @@
 
 static const char *TAG = "http_server_files_api";
 
+/*
+ * Create every missing component of an absolute path.
+ *
+ * Existing components are skipped instead of calling mkdir() on them: the first
+ * component is the VFS mount point (for example "/sdcard"), and FATFS rejects
+ * mkdir() on its own root, so an unconditional mkdir() would fail the whole
+ * request with EPERM/EINVAL even though the directory is perfectly valid.
+ */
 static int mkdir_parents(char *path, mode_t mode)
 {
     if (!path || path[0] != '/') {
         return -1;
     }
-    for (char *p = path + 1; *p; p++) {
-        if (*p != '/') {
+
+    size_t len = strlen(path);
+    while (len > 1 && path[len - 1] == '/') {
+        path[--len] = '\0';
+    }
+    if (len == 1) {
+        /* "/" always exists; nothing to create. */
+        return 0;
+    }
+
+    for (char *p = path + 1; ; p++) {
+        bool at_end = (*p == '\0');
+        if (*p != '/' && !at_end) {
             continue;
         }
+        char saved = *p;
         *p = '\0';
-        if (mkdir(path, mode) != 0 && errno != EEXIST) {
-            *p = '/';
+
+        struct stat st = {0};
+        if (stat(path, &st) == 0) {
+            if (!S_ISDIR(st.st_mode)) {
+                *p = saved;
+                return -1;
+            }
+        } else if (mkdir(path, mode) != 0 && errno != EEXIST) {
+            *p = saved;
             return -1;
         }
-        *p = '/';
-    }
-    if (mkdir(path, mode) != 0 && errno != EEXIST) {
-        return -1;
+
+        *p = saved;
+        if (at_end) {
+            break;
+        }
     }
     return 0;
 }

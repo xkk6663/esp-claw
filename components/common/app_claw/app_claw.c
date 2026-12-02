@@ -111,6 +111,7 @@ static const char *APP_STARTUP_EVENT_KEY = "boot_completed";
 #define APP_CLAW_LAUNCHER_OUTPUT_LEN 128
 #define APP_CLAW_UI_JOBS_OUTPUT_LEN 4096
 #define APP_CLAW_UI_JOB_STOP_WAIT_MS 50
+#define APP_CLAW_ACTIVE_APP_SNAPSHOT_MAX 16
 
 #if CONFIG_APP_CLAW_CAP_CORE && CONFIG_APP_CLAW_CAP_SKILL_MGR
 typedef struct {
@@ -633,6 +634,35 @@ esp_err_t app_claw_stop_display_apps(void)
     return err;
 }
 
+bool app_claw_is_app_active(const char *app_id)
+{
+#if CONFIG_APP_CLAW_CAP_LUA
+    if (!app_id || app_id[0] == '\0') {
+        return false;
+    }
+
+    cap_lua_job_snapshot_t *jobs =
+        calloc(APP_CLAW_ACTIVE_APP_SNAPSHOT_MAX, sizeof(*jobs));
+    if (!jobs) {
+        return false;
+    }
+
+    size_t count = cap_lua_collect_active_jobs(jobs, APP_CLAW_ACTIVE_APP_SNAPSHOT_MAX);
+    bool active = false;
+    for (size_t i = 0; i < count; i++) {
+        if (jobs[i].name[0] != '\0' && strcmp(jobs[i].name, app_id) == 0) {
+            active = true;
+            break;
+        }
+    }
+    free(jobs);
+    return active;
+#else
+    (void)app_id;
+    return false;
+#endif
+}
+
 static void app_claw_exit_app_cb(void *user_ctx)
 {
     (void)user_ctx;
@@ -648,6 +678,7 @@ esp_err_t app_claw_ui_start(void)
 
     const claw_ui_ext_config_t ui_ext_config = {
         .stop_display = app_claw_stop_display_apps,
+        .is_app_active = app_claw_is_app_active,
     };
     ESP_RETURN_ON_ERROR(claw_ui_ext_create(&ui_ext_config, &s_ui_ext),
                         TAG, "create UI extension failed");

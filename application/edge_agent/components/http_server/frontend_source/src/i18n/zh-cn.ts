@@ -88,6 +88,18 @@ export const zhCn: Dict = {
   navLuaModules: 'Lua 模块管理',
   navFiles: '文件管理',
   navWebIm: '在线聊天',
+  navScreen: '设备屏幕',
+
+  screenSubtitle: '通过局域网 HTTPS 中控台实时查看设备画面。',
+  screenQuality: 'JPEG 质量',
+  screenAuto: '自动刷新（2 秒）',
+  screenAutoHint: '开启后每 2 秒取一帧。',
+  screenRefresh: '立即抓取',
+  screenOpen: '打开原图',
+  screenHint:
+    '覆盖系统壳与 lvgl 应用；走 display 独占的应用（Dino、Flappy Bird、接方块、打地鼠）暂未覆盖。',
+  screenUnavailable: '暂时拿不到画面——可能有全屏 display 应用占着屏幕，或设备仍在启动。',
+  screenCapturedAt: '抓取于 {time}',
 
   webimDesc: '通过 WebSocket 与 ESP-Claw 实时互动。',
   webimSend: '发送',
