@@ -119,6 +119,15 @@ typedef struct {
     bool adapter_started;
     bool dummy_draw_enabled;
     bool dummy_draw_suspended;
+    /* Latest full frame submitted by an exclusive RAW session. The buffer belongs
+     * to the app; it stays valid until the session exits, guarded by the display
+     * lock. Capture copies it before releasing the lock. */
+    const uint8_t *raw_capture_frame;
+    size_t raw_capture_stride;
+    uint32_t raw_capture_width;
+    uint32_t raw_capture_height;
+    uint8_t raw_capture_bpp;
+    bool raw_capture_valid;
 } display_service_state_t;
 
 EXT_RAM_BSS_ATTR static display_service_state_t s_display;
@@ -790,6 +799,12 @@ void display_service_stop(void)
     s_display.scene_flags = 0;
     s_display.dummy_draw_enabled = false;
     s_display.dummy_draw_suspended = false;
+    s_display.raw_capture_frame = NULL;
+    s_display.raw_capture_stride = 0;
+    s_display.raw_capture_width = 0;
+    s_display.raw_capture_height = 0;
+    s_display.raw_capture_bpp = 0;
+    s_display.raw_capture_valid = false;
 }
 
 bool display_service_is_started(void)
@@ -1029,6 +1044,54 @@ void display_service_unlock(void)
     esp_lv_adapter_unlock();
 }
 
+#if LV_USE_SNAPSHOT
+static lv_draw_buf_t *display_service_capture_raw_locked(void)
+{
+    if (!s_display.raw_capture_valid || s_display.raw_capture_frame == NULL ||
+            s_display.raw_capture_width == 0 || s_display.raw_capture_height == 0) {
+        return NULL;
+    }
+    const uint32_t width = s_display.raw_capture_width;
+    const uint32_t height = s_display.raw_capture_height;
+    const uint8_t bpp = s_display.raw_capture_bpp;
+    const size_t src_stride = s_display.raw_capture_stride != 0
+                              ? s_display.raw_capture_stride
+                              : (size_t)width * bpp;
+    if ((bpp != 2 && bpp != 3) || src_stride < (size_t)width * bpp) {
+        ESP_LOGW(TAG, "capture: unsupported RAW frame layout (bpp=%u stride=%u)",
+                 (unsigned)bpp, (unsigned)src_stride);
+        return NULL;
+    }
+
+    lv_draw_buf_t *snapshot = lv_draw_buf_create(width, height, LV_COLOR_FORMAT_RGB565, 0);
+    if (snapshot == NULL) {
+        ESP_LOGW(TAG, "capture: RAW frame allocation failed");
+        return NULL;
+    }
+    const uint8_t *src = s_display.raw_capture_frame;
+    const size_t dst_stride = snapshot->header.stride;
+
+    if (bpp == 2) {
+        const size_t row_bytes = (size_t)width * 2;
+        for (uint32_t y = 0; y < height; ++y) {
+            memcpy(snapshot->data + (size_t)y * dst_stride, src + (size_t)y * src_stride, row_bytes);
+        }
+    } else {
+        for (uint32_t y = 0; y < height; ++y) {
+            const uint8_t *src_row = src + (size_t)y * src_stride;
+            uint16_t *dst_row = (uint16_t *)(snapshot->data + (size_t)y * dst_stride);
+            for (uint32_t x = 0; x < width; ++x) {
+                const uint8_t r = src_row[x * 3 + 0];
+                const uint8_t g = src_row[x * 3 + 1];
+                const uint8_t b = src_row[x * 3 + 2];
+                dst_row[x] = (uint16_t)(((r & 0xF8U) << 8) | ((g & 0xFCU) << 3) | (b >> 3));
+            }
+        }
+    }
+    return snapshot;
+}
+#endif
+
 lv_draw_buf_t *display_service_capture_rgb565(void)
 {
 #if LV_USE_SNAPSHOT
@@ -1037,19 +1100,29 @@ lv_draw_buf_t *display_service_capture_rgb565(void)
     if (!s_display.started || s_display.display == NULL) {
         return NULL;
     }
-    if (s_display.dummy_draw_enabled) {
-        /* A RAW session draws straight into the panel, so LVGL has no frame. */
-        return NULL;
-    }
     if (display_service_lock() != ESP_OK) {
         ESP_LOGW(TAG, "capture: display lock timeout");
         return NULL;
     }
-    lv_obj_t *screen = lv_display_get_screen_active(s_display.display);
-    if (screen != NULL) {
-        draw_buf = lv_snapshot_take(screen, LV_COLOR_FORMAT_RGB565);
+    if (!s_display.started || s_display.display == NULL) {
+        display_service_unlock();
+        return NULL;
+    }
+    /* Re-check the mode while holding the lock. Entering or leaving a RAW
+     * session also takes this lock, so the LVGL screen cannot be torn down
+     * between the mode check and lv_snapshot_take(). */
+    if (s_display.dummy_draw_enabled && !s_display.dummy_draw_suspended) {
+        draw_buf = display_service_capture_raw_locked();
         if (draw_buf == NULL) {
-            ESP_LOGW(TAG, "capture: snapshot failed");
+            ESP_LOGW(TAG, "capture: RAW session has no presented frame yet");
+        }
+    } else {
+        lv_obj_t *screen = lv_display_get_screen_active(s_display.display);
+        if (screen != NULL) {
+            draw_buf = lv_snapshot_take(screen, LV_COLOR_FORMAT_RGB565);
+            if (draw_buf == NULL) {
+                ESP_LOGW(TAG, "capture: snapshot failed");
+            }
         }
     }
     display_service_unlock();
@@ -1284,6 +1357,12 @@ static esp_err_t display_service_enter_dummy_draw(const char *owner)
         s_display.dummy_owner = owner;
         s_display.dummy_draw_enabled = true;
         s_display.dummy_draw_suspended = false;
+        s_display.raw_capture_frame = NULL;
+        s_display.raw_capture_stride = 0;
+        s_display.raw_capture_width = 0;
+        s_display.raw_capture_height = 0;
+        s_display.raw_capture_bpp = 0;
+        s_display.raw_capture_valid = false;
         entered = true;
         ESP_LOGI(TAG, "dummy draw entered: owner=%s", owner);
     } else {
@@ -1319,6 +1398,14 @@ static esp_err_t display_service_exit_dummy_draw(const char *owner)
         display_service_dummy_unlock();
         return ret;
     }
+    /* The app may free its framebuffer even if the mode switch below fails, so
+     * invalidate the RAW capture pointer as soon as we hold the display lock. */
+    s_display.raw_capture_frame = NULL;
+    s_display.raw_capture_stride = 0;
+    s_display.raw_capture_width = 0;
+    s_display.raw_capture_height = 0;
+    s_display.raw_capture_bpp = 0;
+    s_display.raw_capture_valid = false;
     /* Restore visibility before releasing RAW ownership, including overlay suspension.
      * RGB panels do not implement disp_on_off; visibility is already on, so this
      * unsupported result must not abort the rest of the cleanup. */
@@ -1344,6 +1431,12 @@ static esp_err_t display_service_exit_dummy_draw(const char *owner)
         s_display.dummy_owner = NULL;
         s_display.dummy_draw_enabled = false;
         s_display.dummy_draw_suspended = false;
+        s_display.raw_capture_frame = NULL;
+        s_display.raw_capture_stride = 0;
+        s_display.raw_capture_width = 0;
+        s_display.raw_capture_height = 0;
+        s_display.raw_capture_bpp = 0;
+        s_display.raw_capture_valid = false;
         should_stop = display_service_should_auto_stop_locked();
         exited = true;
     }
@@ -1475,8 +1568,24 @@ static esp_err_t display_service_dummy_draw_blit(const char *owner,
                (s_display.info.bits_per_pixel != 16 && s_display.info.bits_per_pixel != 24)) {
         ret = ESP_ERR_INVALID_ARG;
     } else {
-        const size_t row_bytes = (size_t)(x_end - x_start) * (s_display.info.bits_per_pixel / 8);
-        if (stride_bytes == 0) stride_bytes = row_bytes;
+        const size_t bpp = s_display.info.bits_per_pixel / 8;
+        const size_t row_bytes = (size_t)(x_end - x_start) * bpp;
+        const size_t frame_stride = stride_bytes != 0
+                                    ? stride_bytes
+                                    : (size_t)s_display.info.width * bpp;
+        /* frame_buffer points at the top-left of this rect; recover the full
+         * framebuffer base so a later screen request can copy the whole frame.
+         * Updating on every blit keeps the pointer on the buffer that is about
+         * to become visible when the app uses double buffering. */
+        const uint8_t *frame_base = (const uint8_t *)frame_buffer -
+                                    (size_t)y_start * frame_stride -
+                                    (size_t)x_start * bpp;
+        s_display.raw_capture_frame = frame_base;
+        s_display.raw_capture_stride = frame_stride;
+        s_display.raw_capture_width = (uint32_t)s_display.info.width;
+        s_display.raw_capture_height = (uint32_t)s_display.info.height;
+        s_display.raw_capture_bpp = (uint8_t)bpp;
+        s_display.raw_capture_valid = true;
         ret = s_display.raw_rgb565_swap || stride_bytes != row_bytes ?
               display_service_dummy_draw_blit_staged_locked(x_start, y_start, x_end, y_end, frame_buffer, stride_bytes, wait) :
               esp_lv_adapter_dummy_draw_blit(s_display.display, x_start, y_start, x_end, y_end, frame_buffer, wait);

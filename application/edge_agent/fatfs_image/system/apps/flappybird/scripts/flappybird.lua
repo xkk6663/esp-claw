@@ -9,6 +9,8 @@ local delay = require("delay")
 local audio_ok, audio = pcall(require, "audio")
 
 local button_ok, button = pcall(require, "button")
+local control_ok, control = pcall(require, "app_control")
+local json_ok, json = pcall(require, "json")
 
 local a = type(args) == "table" and args or {}
 local function int_arg(key, default)
@@ -347,6 +349,41 @@ local function flap()
     bird_vy = FLAP_VELOCITY
     add_particles(4, false)
     request_sfx("flap")
+end
+
+local function app_state()
+    if not json_ok then return "{}" end
+    return json.encode({
+        state = state,
+        score = score,
+        best = best_score,
+        y = math.floor(bird_y),
+        vy = bird_vy,
+    })
+end
+
+local function app_flap()
+    if state == "title" or state == "crashed" then
+        reset_round("playing")
+    end
+    if state == "playing" then
+        flap()
+    end
+    return app_state()
+end
+
+local function app_restart()
+    reset_round("playing")
+    return app_state()
+end
+
+local function app_register_actions()
+    if not control_ok then return end
+    control.register({
+        state = app_state,
+        flap = app_flap,
+        restart = app_restart,
+    })
 end
 
 local function update_particles()
@@ -727,6 +764,7 @@ local run_ok, run_err = xpcall(function()
 
     init_audio()
     reset_round("title")
+    app_register_actions()
 
     print(string.format("[flappybird] ready screen=%dx%d run_ms=%d", width, height, RUN_TIME_MS))
     if input_mode == "display_touch" then
@@ -737,6 +775,7 @@ local run_ok, run_err = xpcall(function()
 
     for _ = 1, RUN_TIME_MS // FRAME_MS do
         drain_sfx()
+        if control_ok then pcall(control.process) end
 
         local tapped = consume_input_tap()
         if tapped == nil then

@@ -191,6 +191,44 @@ static esp_err_t claw_core_llm_ensure_runtime_locked(claw_core_handle_t core,
     return claw_core_llm_init(&core->llm_config, &core->llm_runtime, out_error_message);
 }
 
+static esp_err_t claw_core_llm_ensure_image_runtime_locked(claw_core_handle_t core,
+                                                           char **out_error_message)
+{
+    claw_core_llm_config_t config = {0};
+
+    if (!core || !out_error_message) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!claw_core_image_vision_uses_api(&core->image_config)) {
+        return claw_core_llm_ensure_runtime_locked(core, out_error_message);
+    }
+    if (core->image_vision_runtime) {
+        return ESP_OK;
+    }
+    if (!core->image_config.vision_api_key || !core->image_config.vision_api_key[0] ||
+            !core->image_config.vision_base_url || !core->image_config.vision_base_url[0] ||
+            !core->image_config.vision_model || !core->image_config.vision_model[0]) {
+        *out_error_message = dup_printf(
+            "Image vision API is not fully configured. Set its key, base URL and model in settings.");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    config.api_key = core->image_config.vision_api_key;
+    config.backend_type = "openai_compatible";
+    config.endpoint_provider = "static";
+    config.model = core->image_config.vision_model;
+    config.base_url = core->image_config.vision_base_url;
+    config.auth_type = "bearer";
+    config.max_tokens_field = "max_tokens";
+    config.timeout_ms = core->image_config.vision_timeout_ms;
+    config.max_tokens = core->image_config.vision_max_tokens;
+    config.image_max_bytes = core->llm_config.image_max_bytes;
+    config.supports_tools = false;
+    config.supports_vision = true;
+    config.image_remote_url_only = false;
+    return claw_core_llm_init(&config, &core->image_vision_runtime, out_error_message);
+}
+
 esp_err_t claw_core_llm_chat_messages(claw_core_handle_t core,
                                       const char *system_prompt,
                                       cJSON *messages,
@@ -267,9 +305,17 @@ esp_err_t claw_core_llm_infer_media(claw_core_handle_t core,
     if (core->llm_lock) {
         xSemaphoreTake(core->llm_lock, portMAX_DELAY);
     }
-    err = claw_core_llm_ensure_runtime_locked(core, out_error_message);
+    if (core->image_lock) {
+        xSemaphoreTake(core->image_lock, portMAX_DELAY);
+    }
+    err = claw_core_llm_ensure_image_runtime_locked(core, out_error_message);
     if (err == ESP_OK) {
-        err = claw_llm_runtime_infer_media(core->llm_runtime, request, out_text, out_error_message);
+        claw_llm_runtime_t *runtime = claw_core_image_vision_uses_api(&core->image_config) ?
+                                      core->image_vision_runtime : core->llm_runtime;
+        err = claw_llm_runtime_infer_media(runtime, request, out_text, out_error_message);
+    }
+    if (core->image_lock) {
+        xSemaphoreGive(core->image_lock);
     }
     if (core->llm_lock) {
         xSemaphoreGive(core->llm_lock);

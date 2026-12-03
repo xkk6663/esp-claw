@@ -11,7 +11,9 @@
 
 #include "cJSON.h"
 #include "claw_cap.h"
+#include "claw_core_image.h"
 #include "claw_core_llm.h"
+#include "claw_paths.h"
 
 static const char *CAP_LLM_INSPECT_SYSTEM_PROMPT =
     "You analyze local image files for the ESP32 claw. "
@@ -80,6 +82,106 @@ static esp_err_t cap_llm_inspect_execute(const char *input_json,
     return ESP_OK;
 }
 
+static void cap_publish_generated_image(const char *path)
+{
+    char signal_path[128];
+    char tmp_path[132];
+    FILE *file;
+
+    if (!path || path[0] != '/') {
+        return;
+    }
+    if (claw_paths_join(CLAW_PATH_DATA, "chat_generated_image.txt",
+                        signal_path, sizeof(signal_path)) != ESP_OK) {
+        return;
+    }
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", signal_path);
+    file = fopen(tmp_path, "w");
+    if (!file) {
+        return;
+    }
+    fprintf(file, "%s\n", path);
+    fclose(file);
+    remove(signal_path);
+    if (rename(tmp_path, signal_path) != 0) {
+        remove(tmp_path);
+    }
+}
+
+static esp_err_t cap_image_generate_execute(const char *input_json,
+                                            const claw_cap_call_context_t *ctx,
+                                            char *output,
+                                            size_t output_size)
+{
+    cJSON *root = NULL;
+    cJSON *prompt_json = NULL;
+    cJSON *path_json = NULL;
+    char default_path[128];
+    const char *save_path = NULL;
+    char *generated_path = NULL;
+    char *error_message = NULL;
+    esp_err_t err;
+
+    if (!input_json || !output || output_size == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!ctx || !ctx->core) {
+        snprintf(output, output_size, "Error: claw_core is not ready");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    root = cJSON_Parse(input_json);
+    if (!root) {
+        snprintf(output, output_size, "Error: input must be a JSON object");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    prompt_json = cJSON_GetObjectItem(root, "prompt");
+    path_json = cJSON_GetObjectItem(root, "path");
+    if (!cJSON_IsString(prompt_json) || !prompt_json->valuestring[0]) {
+        cJSON_Delete(root);
+        snprintf(output, output_size, "Error: prompt is required");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (cJSON_IsString(path_json) && path_json->valuestring[0]) {
+        if (path_json->valuestring[0] != '/') {
+            cJSON_Delete(root);
+            snprintf(output, output_size, "Error: path must be an absolute device path");
+            return ESP_ERR_INVALID_ARG;
+        }
+        save_path = path_json->valuestring;
+    } else {
+        if (claw_paths_join(CLAW_PATH_DATA, "generated.png", default_path,
+                            sizeof(default_path)) != ESP_OK) {
+            cJSON_Delete(root);
+            snprintf(output, output_size, "Error: image output path is too long");
+            return ESP_ERR_INVALID_ARG;
+        }
+        save_path = default_path;
+    }
+
+    err = claw_core_image_generate(ctx->core, prompt_json->valuestring, save_path,
+                                   &generated_path, &error_message);
+    cJSON_Delete(root);
+    if (err != ESP_OK) {
+        snprintf(output,
+                 output_size,
+                 "Error: image generation failed (%s)%s%s",
+                 esp_err_to_name(err),
+                 error_message ? ": " : "",
+                 error_message ? error_message : "");
+        free(error_message);
+        return err;
+    }
+
+    cap_publish_generated_image(generated_path);
+    snprintf(output, output_size, "Generated image saved to %s",
+             generated_path ? generated_path : "(unknown path)");
+    free(generated_path);
+    free(error_message);
+    return ESP_OK;
+}
+
 static const claw_cap_descriptor_t s_llm_inspect_descriptors[] = {
     {
         .id = "inspect_image",
@@ -92,6 +194,20 @@ static const claw_cap_descriptor_t s_llm_inspect_descriptors[] = {
         .input_schema_json =
         "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"prompt\":{\"type\":\"string\"}},\"required\":[\"path\",\"prompt\"]}",
         .execute = cap_llm_inspect_execute,
+    },
+    {
+        .id = "generate_image",
+        .name = "generate_image",
+        .family = "system",
+        .description =
+        "Generate one image from a text prompt through the configured Images API. "
+        "The image is saved on the device and the returned path can be inspected "
+        "with inspect_image.",
+        .kind = CLAW_CAP_KIND_CALLABLE,
+        .cap_flags = CLAW_CAP_FLAG_CALLABLE_BY_LLM,
+        .input_schema_json =
+        "{\"type\":\"object\",\"properties\":{\"prompt\":{\"type\":\"string\"},\"path\":{\"type\":\"string\"}},\"required\":[\"prompt\"]}",
+        .execute = cap_image_generate_execute,
     },
 };
 

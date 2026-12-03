@@ -16,6 +16,7 @@ idf_component_register(
         esp_lcd
         esp_timer
         lvgl
+        zlib
     PRIV_REQUIRES
         esp_driver_ledc
 )

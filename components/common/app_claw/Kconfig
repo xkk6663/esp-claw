@@ -130,6 +130,16 @@ menu "App Claw Config"
                 Enable the Lua capability and keep app_claw's direct dependency
                 on cap_lua.
 
+        config APP_CLAW_CAP_UI
+            bool "Enable device UI control capability (cap_ui)"
+            depends on APP_CLAW_CAP_LUA
+            depends on APP_CLAW_SYSTEM_UI_ENABLE
+            default y
+            help
+                Enable system page switching, Launcher app launch/stop/query,
+                and named semantic app actions. This lets the root agent drive
+                built-in Lua apps without screenshot or raw touch injection.
+
         config APP_CLAW_CAP_MCP_CLIENT
             bool "Enable MCP client capability"
             default y
@@ -284,6 +294,13 @@ menu "App Claw Config"
             help
                 Enable the audio Lua module and keep app_claw's direct dependency
                 on lua_module_audio when Lua capability is enabled.
+
+        config APP_CLAW_LUA_MODULE_APP_CONTROL
+            bool "Enable app_control Lua module"
+            default y
+            help
+                Enable the cooperative app_control Lua module used by Launcher
+                apps to expose named semantic actions to the device agent.
 
         config APP_CLAW_LUA_MODULE_BOARD_MANAGER
             bool "Enable board manager Lua module"

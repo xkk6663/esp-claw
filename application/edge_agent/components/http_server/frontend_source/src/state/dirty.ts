@@ -6,12 +6,14 @@ export type TabId =
   | 'basic'
   | 'llm'
   | 'voice'
+  | 'image'
   | 'security'
   | 'im'
   | 'webreq'
   | 'memory'
   | 'webim'
   | 'screen'
+  | 'apps'
   | 'capabilities'
   | 'skills'
   | 'files';
@@ -21,12 +23,14 @@ const [dirtyTabs, setDirtyTabs] = createSignal<Record<TabId, boolean>>({
   basic: false,
   llm: false,
   voice: false,
+  image: false,
   security: false,
   im: false,
   webreq: false,
   memory: false,
   webim: false,
   screen: false,
+  apps: false,
   capabilities: false,
   skills: false,
   files: false,

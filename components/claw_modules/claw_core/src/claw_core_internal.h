@@ -86,6 +86,21 @@ typedef enum {
     CLAW_CORE_CONTROL_ABORT_REASON_RUN_INBOX,
 } claw_core_control_abort_reason_t;
 
+typedef struct {
+    char *vision_mode;
+    char *vision_api_key;
+    char *vision_base_url;
+    char *vision_model;
+    uint32_t vision_timeout_ms;
+    uint32_t vision_max_tokens;
+    bool gen_enabled;
+    char *gen_api_key;
+    char *gen_base_url;
+    char *gen_model;
+    char *gen_size;
+    uint32_t gen_timeout_ms;
+} claw_core_image_config_t;
+
 struct claw_core_state {
     bool initialized;
     bool started;
@@ -108,7 +123,10 @@ struct claw_core_state {
     size_t context_provider_capacity;
     claw_core_llm_config_t llm_config;
     claw_llm_runtime_t *llm_runtime;
+    claw_core_image_config_t image_config;
+    claw_llm_runtime_t *image_vision_runtime;
     SemaphoreHandle_t llm_lock;
+    SemaphoreHandle_t image_lock;
     uint32_t task_stack_size;
     UBaseType_t task_priority;
     BaseType_t task_core;
@@ -153,6 +171,10 @@ void claw_core_check_timezone(void);
 void claw_core_llm_config_free(claw_core_llm_config_t *config);
 esp_err_t claw_core_llm_config_copy(claw_core_llm_config_t *dst,
                                     const claw_core_llm_config_t *src);
+void claw_core_image_config_free(claw_core_image_config_t *config);
+esp_err_t claw_core_image_config_copy(claw_core_image_config_t *dst,
+                                      const claw_core_image_config_t *src);
+bool claw_core_image_vision_uses_api(const claw_core_image_config_t *config);
 bool claw_core_llm_config_ready(claw_core_state_t *core,
                                 char *message,
                                 size_t message_size);

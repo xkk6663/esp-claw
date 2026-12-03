@@ -44,6 +44,18 @@ typedef struct {
 #define APP_DEFAULT_LLM_SUPPORTS_TOOLS       "false"
 #define APP_DEFAULT_LLM_SUPPORTS_VISION      "false"
 #define APP_DEFAULT_LLM_IMAGE_REMOTE_URL_ONLY "false"
+#define APP_DEFAULT_IMAGE_VISION_MODE        "main"
+#define APP_DEFAULT_IMAGE_VISION_API_KEY     ""
+#define APP_DEFAULT_IMAGE_VISION_BASE_URL    ""
+#define APP_DEFAULT_IMAGE_VISION_MODEL       ""
+#define APP_DEFAULT_IMAGE_VISION_TIMEOUT_MS  "120000"
+#define APP_DEFAULT_IMAGE_VISION_MAX_TOKENS  "1024"
+#define APP_DEFAULT_IMAGE_GEN_ENABLED        "0"
+#define APP_DEFAULT_IMAGE_GEN_API_KEY        ""
+#define APP_DEFAULT_IMAGE_GEN_BASE_URL       "https://api.siliconflow.cn/v1"
+#define APP_DEFAULT_IMAGE_GEN_MODEL          "Kwai-Kolors/Kolors"
+#define APP_DEFAULT_IMAGE_GEN_SIZE           "768x1024"
+#define APP_DEFAULT_IMAGE_GEN_TIMEOUT_MS     "120000"
 #define APP_DEFAULT_QQ_APP_ID                ""
 #define APP_DEFAULT_QQ_APP_SECRET            ""
 #define APP_DEFAULT_QQ_MSG_TYPE              "0"
@@ -96,6 +108,18 @@ static const app_config_field_t s_fields[] = {
     APP_CONFIG_FIELD(llm_supports_tools, "llm_sup_tools", APP_DEFAULT_LLM_SUPPORTS_TOOLS),
     APP_CONFIG_FIELD(llm_supports_vision, "llm_sup_vis", APP_DEFAULT_LLM_SUPPORTS_VISION),
     APP_CONFIG_FIELD(llm_image_remote_url_only, "llm_img_url_o", APP_DEFAULT_LLM_IMAGE_REMOTE_URL_ONLY),
+    APP_CONFIG_FIELD(image_vision_mode, "img_vis_mode", APP_DEFAULT_IMAGE_VISION_MODE),
+    APP_CONFIG_FIELD(image_vision_api_key, "img_vis_key", APP_DEFAULT_IMAGE_VISION_API_KEY),
+    APP_CONFIG_FIELD(image_vision_base_url, "img_vis_url", APP_DEFAULT_IMAGE_VISION_BASE_URL),
+    APP_CONFIG_FIELD(image_vision_model, "img_vis_model", APP_DEFAULT_IMAGE_VISION_MODEL),
+    APP_CONFIG_FIELD(image_vision_timeout_ms, "img_vis_timeout", APP_DEFAULT_IMAGE_VISION_TIMEOUT_MS),
+    APP_CONFIG_FIELD(image_vision_max_tokens, "img_vis_max_tok", APP_DEFAULT_IMAGE_VISION_MAX_TOKENS),
+    APP_CONFIG_FIELD(image_gen_enabled, "img_gen_en", APP_DEFAULT_IMAGE_GEN_ENABLED),
+    APP_CONFIG_FIELD(image_gen_api_key, "img_gen_key", APP_DEFAULT_IMAGE_GEN_API_KEY),
+    APP_CONFIG_FIELD(image_gen_base_url, "img_gen_url", APP_DEFAULT_IMAGE_GEN_BASE_URL),
+    APP_CONFIG_FIELD(image_gen_model, "img_gen_model", APP_DEFAULT_IMAGE_GEN_MODEL),
+    APP_CONFIG_FIELD(image_gen_size, "img_gen_size", APP_DEFAULT_IMAGE_GEN_SIZE),
+    APP_CONFIG_FIELD(image_gen_timeout_ms, "img_gen_timeout", APP_DEFAULT_IMAGE_GEN_TIMEOUT_MS),
     APP_CONFIG_FIELD(qq_app_id, "qq_app_id", APP_DEFAULT_QQ_APP_ID),
     APP_CONFIG_FIELD(qq_app_secret, "qq_app_secret", APP_DEFAULT_QQ_APP_SECRET),
     APP_CONFIG_FIELD(qq_msg_type, "qq_msg_type", APP_DEFAULT_QQ_MSG_TYPE),
@@ -375,6 +399,22 @@ void app_config_to_claw(const app_config_t *config, app_claw_config_t *out)
     strlcpy(out->llm_image_remote_url_only,
             config->llm_image_remote_url_only,
             sizeof(out->llm_image_remote_url_only));
+    strlcpy(out->image_vision_mode, config->image_vision_mode, sizeof(out->image_vision_mode));
+    strlcpy(out->image_vision_api_key, config->image_vision_api_key, sizeof(out->image_vision_api_key));
+    strlcpy(out->image_vision_base_url, config->image_vision_base_url, sizeof(out->image_vision_base_url));
+    strlcpy(out->image_vision_model, config->image_vision_model, sizeof(out->image_vision_model));
+    strlcpy(out->image_vision_timeout_ms,
+            config->image_vision_timeout_ms,
+            sizeof(out->image_vision_timeout_ms));
+    strlcpy(out->image_vision_max_tokens,
+            config->image_vision_max_tokens,
+            sizeof(out->image_vision_max_tokens));
+    strlcpy(out->image_gen_enabled, config->image_gen_enabled, sizeof(out->image_gen_enabled));
+    strlcpy(out->image_gen_api_key, config->image_gen_api_key, sizeof(out->image_gen_api_key));
+    strlcpy(out->image_gen_base_url, config->image_gen_base_url, sizeof(out->image_gen_base_url));
+    strlcpy(out->image_gen_model, config->image_gen_model, sizeof(out->image_gen_model));
+    strlcpy(out->image_gen_size, config->image_gen_size, sizeof(out->image_gen_size));
+    strlcpy(out->image_gen_timeout_ms, config->image_gen_timeout_ms, sizeof(out->image_gen_timeout_ms));
     strlcpy(out->qq_app_id, config->qq_app_id, sizeof(out->qq_app_id));
     strlcpy(out->qq_app_secret, config->qq_app_secret, sizeof(out->qq_app_secret));
     strlcpy(out->qq_msg_type, config->qq_msg_type, sizeof(out->qq_msg_type));

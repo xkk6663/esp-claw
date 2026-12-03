@@ -43,6 +43,11 @@ dependencies:
       - if: $CONFIG{APP_CLAW_CAP_LUA} == True
     path: ../../claw_capabilities/cap_lua
 
+  cap_ui:
+    rules:
+      - if: $CONFIG{APP_CLAW_CAP_UI} == True
+    path: ../../claw_capabilities/cap_ui
+
   cap_app_mgr:
     rules:
       - if: $CONFIG{APP_CLAW_CAP_LUA} == True

@@ -4,6 +4,7 @@ import {
   Bot,
   DatabaseZap,
   Folder,
+  Image,
   MessageSquareCode,
   MessagesSquare,
   Mic,
@@ -25,6 +26,7 @@ const IconGear: Component = () => <Settings class={iconClass} />;
 const IconWifi: Component = () => <WifiPen class={iconClass} />;
 const IconLlm: Component = () => <Bot class={iconClass} />;
 const IconVoice: Component = () => <Mic class={iconClass} />;
+const IconImage: Component = () => <Image class={iconClass} />;
 const IconIm: Component = () => <MessageSquareCode class={iconClass} />;
 const IconSearch: Component = () => <Search class={iconClass} />;
 const IconMemory: Component = () => <DatabaseZap class={iconClass} />;
@@ -40,6 +42,14 @@ const IconScreen: Component = () => (
     <path d="M12 17v4" />
   </svg>
 );
+const IconApps: Component = () => (
+  <svg class={iconClass} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="3" width="7" height="7" rx="1" />
+    <rect x="14" y="3" width="7" height="7" rx="1" />
+    <rect x="3" y="14" width="7" height="7" rx="1" />
+    <rect x="14" y="14" width="7" height="7" rx="1" />
+  </svg>
+);
 
 export type LeafNode = {
   kind: 'leaf';
@@ -49,6 +59,7 @@ export type LeafNode = {
     | 'navBasic'
     | 'navLlm'
     | 'navVoice'
+    | 'navImage'
     | 'navSecurity'
     | 'navIm'
     | 'navWebReq'
@@ -56,6 +67,7 @@ export type LeafNode = {
     | 'navCapabilities'
     | 'navLuaModules'
     | 'navFiles'
+    | 'navApps'
     | 'navWebIm'
     | 'navScreen';
   icon: Component;
@@ -80,6 +92,7 @@ export const NAV_TREE: NavNode[] = [
       { kind: 'leaf', id: 'basic', labelKey: 'navBasic', icon: IconWifi },
       { kind: 'leaf', id: 'llm', labelKey: 'navLlm', icon: IconLlm },
       { kind: 'leaf', id: 'voice', labelKey: 'navVoice', icon: IconVoice },
+      { kind: 'leaf', id: 'image', labelKey: 'navImage', icon: IconImage },
       { kind: 'leaf', id: 'security', labelKey: 'navSecurity', icon: IconSecurity },
       { kind: 'leaf', id: 'im', labelKey: 'navIm', icon: IconIm },
       { kind: 'leaf', id: 'webreq', labelKey: 'navWebReq', icon: IconSearch },
@@ -90,6 +103,7 @@ export const NAV_TREE: NavNode[] = [
   { kind: 'leaf', id: 'screen', labelKey: 'navScreen', icon: IconScreen },
   { kind: 'leaf', id: 'capabilities', labelKey: 'navCapabilities', icon: IconCaps },
   { kind: 'leaf', id: 'skills', labelKey: 'navLuaModules', icon: IconSkills },
+  { kind: 'leaf', id: 'apps', labelKey: 'navApps', icon: IconApps },
   { kind: 'leaf', id: 'files', labelKey: 'navFiles', icon: IconFiles },
 ];
 

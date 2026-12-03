@@ -68,6 +68,7 @@ typedef struct {
 esp_err_t cap_lua_register_group(void);
 esp_err_t cap_lua_add_package_path_dir(const char *dir);
 esp_err_t cap_lua_register_module(const char *name, lua_CFunction open_fn);
+int luaopen_app_control(lua_State *L);
 esp_err_t cap_lua_register_modules(const cap_lua_module_t *modules, size_t count);
 esp_err_t cap_lua_register_exit_cleanup(cap_lua_exit_cleanup_fn_t cleanup_fn);
 esp_err_t cap_lua_register_job_event_cb(cap_lua_job_event_cb_t cb, void *user_ctx);
@@ -91,6 +92,15 @@ esp_err_t cap_lua_run_script_async(const char *path,
                                    bool replace,
                                    char *output,
                                    size_t output_size);
+/* Invoke a named semantic action registered by a running Lua App through
+ * app_control.register(). The App must call app_control.process() cooperatively
+ * from its own main loop; the call blocks until the App replies or times out. */
+esp_err_t cap_lua_async_invoke_app_action(const char *job_name,
+                                          const char *action,
+                                          const char *args_json,
+                                          uint32_t timeout_ms,
+                                          char *output,
+                                          size_t output_size);
 size_t cap_lua_collect_active_jobs(cap_lua_job_snapshot_t *out, size_t max);
 esp_err_t cap_lua_list_jobs(const char *status, char *output, size_t output_size);
 esp_err_t cap_lua_get_job(const char *id_or_name, char *output, size_t output_size);

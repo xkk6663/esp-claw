@@ -115,6 +115,14 @@ typedef struct {
     char *max_tokens_field;
     char *reasoning_effort;
     char *system_prompt;
+    char *image_vision_mode;
+    char *image_vision_api_key;
+    char *image_vision_base_url;
+    char *image_vision_model;
+    char *image_gen_api_key;
+    char *image_gen_base_url;
+    char *image_gen_model;
+    char *image_gen_size;
     char *root_agent_system_prompt;
     char *subagent_system_prompt;
     claw_agent_mgr_subagent_type_prompt_t *subagent_type_prompts;
@@ -178,6 +186,14 @@ static void claw_agent_mgr_free_config_storage(void)
     free(s_mgr.max_tokens_field);
     free(s_mgr.reasoning_effort);
     free(s_mgr.system_prompt);
+    free(s_mgr.image_vision_mode);
+    free(s_mgr.image_vision_api_key);
+    free(s_mgr.image_vision_base_url);
+    free(s_mgr.image_vision_model);
+    free(s_mgr.image_gen_api_key);
+    free(s_mgr.image_gen_base_url);
+    free(s_mgr.image_gen_model);
+    free(s_mgr.image_gen_size);
     s_mgr.api_key = NULL;
     s_mgr.backend_type = NULL;
     s_mgr.model = NULL;
@@ -186,6 +202,14 @@ static void claw_agent_mgr_free_config_storage(void)
     s_mgr.max_tokens_field = NULL;
     s_mgr.reasoning_effort = NULL;
     s_mgr.system_prompt = NULL;
+    s_mgr.image_vision_mode = NULL;
+    s_mgr.image_vision_api_key = NULL;
+    s_mgr.image_vision_base_url = NULL;
+    s_mgr.image_vision_model = NULL;
+    s_mgr.image_gen_api_key = NULL;
+    s_mgr.image_gen_base_url = NULL;
+    s_mgr.image_gen_model = NULL;
+    s_mgr.image_gen_size = NULL;
     claw_agent_mgr_free_prompt_config();
 }
 
@@ -341,9 +365,28 @@ static esp_err_t claw_agent_mgr_copy_core_config(const claw_core_config_t *confi
     s_mgr.max_tokens_field = claw_agent_mgr_strdup(config->max_tokens_field ? config->max_tokens_field : "");
     s_mgr.reasoning_effort = claw_agent_mgr_strdup(config->reasoning_effort ? config->reasoning_effort : "");
     s_mgr.system_prompt = claw_agent_mgr_strdup(config->system_prompt);
+    s_mgr.image_vision_mode = claw_agent_mgr_strdup(
+        config->image_vision_mode && config->image_vision_mode[0] ? config->image_vision_mode : "main");
+    s_mgr.image_vision_api_key = claw_agent_mgr_strdup(
+        config->image_vision_api_key ? config->image_vision_api_key : "");
+    s_mgr.image_vision_base_url = claw_agent_mgr_strdup(
+        config->image_vision_base_url ? config->image_vision_base_url : "");
+    s_mgr.image_vision_model = claw_agent_mgr_strdup(
+        config->image_vision_model ? config->image_vision_model : "");
+    s_mgr.image_gen_api_key = claw_agent_mgr_strdup(
+        config->image_gen_api_key ? config->image_gen_api_key : "");
+    s_mgr.image_gen_base_url = claw_agent_mgr_strdup(
+        config->image_gen_base_url ? config->image_gen_base_url : "");
+    s_mgr.image_gen_model = claw_agent_mgr_strdup(
+        config->image_gen_model ? config->image_gen_model : "");
+    s_mgr.image_gen_size = claw_agent_mgr_strdup(
+        config->image_gen_size && config->image_gen_size[0] ? config->image_gen_size : "768x1024");
     if (!s_mgr.api_key || !s_mgr.backend_type || !s_mgr.endpoint_provider || !s_mgr.model ||
             !s_mgr.base_url || !s_mgr.auth_type || !s_mgr.max_tokens_field || !s_mgr.reasoning_effort ||
-            !s_mgr.system_prompt) {
+            !s_mgr.system_prompt || !s_mgr.image_vision_mode || !s_mgr.image_vision_api_key ||
+            !s_mgr.image_vision_base_url || !s_mgr.image_vision_model ||
+            !s_mgr.image_gen_api_key || !s_mgr.image_gen_base_url ||
+            !s_mgr.image_gen_model || !s_mgr.image_gen_size) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -357,6 +400,14 @@ static esp_err_t claw_agent_mgr_copy_core_config(const claw_core_config_t *confi
     s_mgr.core_config.max_tokens_field = s_mgr.max_tokens_field;
     s_mgr.core_config.reasoning_effort = s_mgr.reasoning_effort;
     s_mgr.core_config.system_prompt = s_mgr.system_prompt;
+    s_mgr.core_config.image_vision_mode = s_mgr.image_vision_mode;
+    s_mgr.core_config.image_vision_api_key = s_mgr.image_vision_api_key;
+    s_mgr.core_config.image_vision_base_url = s_mgr.image_vision_base_url;
+    s_mgr.core_config.image_vision_model = s_mgr.image_vision_model;
+    s_mgr.core_config.image_gen_api_key = s_mgr.image_gen_api_key;
+    s_mgr.core_config.image_gen_base_url = s_mgr.image_gen_base_url;
+    s_mgr.core_config.image_gen_model = s_mgr.image_gen_model;
+    s_mgr.core_config.image_gen_size = s_mgr.image_gen_size;
     return ESP_OK;
 }
 
@@ -470,6 +521,14 @@ esp_err_t claw_agent_mgr_update_core_config(const claw_core_config_t *core_confi
     char *max_tokens_field = NULL;
     char *reasoning_effort = NULL;
     char *system_prompt = NULL;
+    char *image_vision_mode = NULL;
+    char *image_vision_api_key = NULL;
+    char *image_vision_base_url = NULL;
+    char *image_vision_model = NULL;
+    char *image_gen_api_key = NULL;
+    char *image_gen_base_url = NULL;
+    char *image_gen_model = NULL;
+    char *image_gen_size = NULL;
     claw_core_config_t next_config = {0};
     esp_err_t err = ESP_OK;
 
@@ -489,8 +548,27 @@ esp_err_t claw_agent_mgr_update_core_config(const claw_core_config_t *core_confi
     max_tokens_field = claw_agent_mgr_strdup(core_config->max_tokens_field ? core_config->max_tokens_field : "");
     reasoning_effort = claw_agent_mgr_strdup(core_config->reasoning_effort ? core_config->reasoning_effort : "");
     system_prompt = claw_agent_mgr_strdup(core_config->system_prompt);
+    image_vision_mode = claw_agent_mgr_strdup(
+        core_config->image_vision_mode && core_config->image_vision_mode[0] ? core_config->image_vision_mode : "main");
+    image_vision_api_key = claw_agent_mgr_strdup(
+        core_config->image_vision_api_key ? core_config->image_vision_api_key : "");
+    image_vision_base_url = claw_agent_mgr_strdup(
+        core_config->image_vision_base_url ? core_config->image_vision_base_url : "");
+    image_vision_model = claw_agent_mgr_strdup(
+        core_config->image_vision_model ? core_config->image_vision_model : "");
+    image_gen_api_key = claw_agent_mgr_strdup(
+        core_config->image_gen_api_key ? core_config->image_gen_api_key : "");
+    image_gen_base_url = claw_agent_mgr_strdup(
+        core_config->image_gen_base_url ? core_config->image_gen_base_url : "");
+    image_gen_model = claw_agent_mgr_strdup(
+        core_config->image_gen_model ? core_config->image_gen_model : "");
+    image_gen_size = claw_agent_mgr_strdup(
+        core_config->image_gen_size && core_config->image_gen_size[0] ? core_config->image_gen_size : "768x1024");
     if (!api_key || !backend_type || !endpoint_provider || !model || !base_url ||
-            !auth_type || !max_tokens_field || !reasoning_effort || !system_prompt) {
+            !auth_type || !max_tokens_field || !reasoning_effort || !system_prompt ||
+            !image_vision_mode || !image_vision_api_key || !image_vision_base_url ||
+            !image_vision_model || !image_gen_api_key || !image_gen_base_url ||
+            !image_gen_model || !image_gen_size) {
         err = ESP_ERR_NO_MEM;
         goto fail;
     }
@@ -505,6 +583,14 @@ esp_err_t claw_agent_mgr_update_core_config(const claw_core_config_t *core_confi
     next_config.max_tokens_field = max_tokens_field;
     next_config.reasoning_effort = reasoning_effort;
     next_config.system_prompt = system_prompt;
+    next_config.image_vision_mode = image_vision_mode;
+    next_config.image_vision_api_key = image_vision_api_key;
+    next_config.image_vision_base_url = image_vision_base_url;
+    next_config.image_vision_model = image_vision_model;
+    next_config.image_gen_api_key = image_gen_api_key;
+    next_config.image_gen_base_url = image_gen_base_url;
+    next_config.image_gen_model = image_gen_model;
+    next_config.image_gen_size = image_gen_size;
 
     claw_agent_mgr_lock();
     free(s_mgr.api_key);
@@ -516,6 +602,14 @@ esp_err_t claw_agent_mgr_update_core_config(const claw_core_config_t *core_confi
     free(s_mgr.max_tokens_field);
     free(s_mgr.reasoning_effort);
     free(s_mgr.system_prompt);
+    free(s_mgr.image_vision_mode);
+    free(s_mgr.image_vision_api_key);
+    free(s_mgr.image_vision_base_url);
+    free(s_mgr.image_vision_model);
+    free(s_mgr.image_gen_api_key);
+    free(s_mgr.image_gen_base_url);
+    free(s_mgr.image_gen_model);
+    free(s_mgr.image_gen_size);
     s_mgr.api_key = api_key;
     s_mgr.backend_type = backend_type;
     s_mgr.endpoint_provider = endpoint_provider;
@@ -525,6 +619,14 @@ esp_err_t claw_agent_mgr_update_core_config(const claw_core_config_t *core_confi
     s_mgr.max_tokens_field = max_tokens_field;
     s_mgr.reasoning_effort = reasoning_effort;
     s_mgr.system_prompt = system_prompt;
+    s_mgr.image_vision_mode = image_vision_mode;
+    s_mgr.image_vision_api_key = image_vision_api_key;
+    s_mgr.image_vision_base_url = image_vision_base_url;
+    s_mgr.image_vision_model = image_vision_model;
+    s_mgr.image_gen_api_key = image_gen_api_key;
+    s_mgr.image_gen_base_url = image_gen_base_url;
+    s_mgr.image_gen_model = image_gen_model;
+    s_mgr.image_gen_size = image_gen_size;
     s_mgr.core_config = next_config;
     api_key = NULL;
     backend_type = NULL;
@@ -535,6 +637,14 @@ esp_err_t claw_agent_mgr_update_core_config(const claw_core_config_t *core_confi
     max_tokens_field = NULL;
     reasoning_effort = NULL;
     system_prompt = NULL;
+    image_vision_mode = NULL;
+    image_vision_api_key = NULL;
+    image_vision_base_url = NULL;
+    image_vision_model = NULL;
+    image_gen_api_key = NULL;
+    image_gen_base_url = NULL;
+    image_gen_model = NULL;
+    image_gen_size = NULL;
 
     for (size_t i = 0; i < CLAW_AGENT_MGR_MAX_AGENTS; i++) {
         if (s_mgr.agents[i].occupied && s_mgr.agents[i].core) {
@@ -560,6 +670,14 @@ fail:
     free(max_tokens_field);
     free(reasoning_effort);
     free(system_prompt);
+    free(image_vision_mode);
+    free(image_vision_api_key);
+    free(image_vision_base_url);
+    free(image_vision_model);
+    free(image_gen_api_key);
+    free(image_gen_base_url);
+    free(image_gen_model);
+    free(image_gen_size);
     return err;
 }
 

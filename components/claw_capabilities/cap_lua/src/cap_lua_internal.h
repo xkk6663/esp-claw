@@ -24,6 +24,9 @@
 #define CAP_LUA_ASYNC_MAX_JOBS          16
 #define CAP_LUA_ASYNC_MAX_CONCURRENT    4
 #define CAP_LUA_MAX_MODULES             32
+#define CAP_LUA_APP_ACTION_MAX          40
+#define CAP_LUA_APP_ARGS_MAX            512
+#define CAP_LUA_APP_RESULT_MAX          768
 
 #define CAP_LUA_STOP_WAIT_DEFAULT_MS    2000
 
@@ -112,3 +115,13 @@ esp_err_t cap_lua_async_wait_settle(const char *job_id,
                                     size_t summary_out_size);
 esp_err_t cap_lua_async_register_job_event_cb(cap_lua_job_event_cb_t cb, void *user_ctx);
 esp_err_t cap_lua_async_unregister_job_event_cb(cap_lua_job_event_cb_t cb, void *user_ctx);
+
+/* Lua app_control bridge. take/complete are called from the App's Lua task. */
+bool cap_lua_async_app_action_take(const char *job_id,
+                                   char *action,
+                                   size_t action_size,
+                                   char *args,
+                                   size_t args_size);
+esp_err_t cap_lua_async_app_action_complete(const char *job_id,
+                                            bool ok,
+                                            const char *result);

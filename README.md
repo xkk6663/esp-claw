@@ -75,9 +75,11 @@
 
 包规范：App 见 [`app-package-spec.md`](./components/claw_capabilities/cap_app_mgr/skills/app_creator/references/app-package-spec.md)，Skill 见 [`skill-package-spec.md`](./components/common/skill_builder/skills/skill_creator/references/skill-package-spec.md)。
 
+创建或修改运行时 App / Skill 前，先激活 `device_capability_map`。它由构建期从 `sdkconfig.h`、`app_lua_modules.c`、`app_capabilities.c` 和板级 metadata 生成，列出本固件真正编译的 Lua 模块、实际注册的 capability group、板级 GPIO 占用、未编译模块和内置 App id；不要按仓库文档全集猜能力。
+
 ## 功能展示
 
-> 设备屏幕画面均为 `GET /api/screen.jpg` 直接抓取的实机帧（800×480，非拍照），中控台为浏览器截图；板卡照片与 AP 配网页仍是占位图。拍摄清单见 [`docs/images/README.md`](./docs/images/README.md)。
+> 设备屏幕画面均为 `GET /api/screen.jpg` 直接抓取的实机帧（800×480，非拍照），中控台为浏览器截图；Wi‑Fi 截图中的 SSID/IP 与中控台顶栏 IP 已替换为示例。板卡照片与 AP 配网页仍是占位图。拍摄清单见 [`docs/images/README.md`](./docs/images/README.md)。
 
 <table>
   <tr>
@@ -85,13 +87,13 @@
       <img src="./docs/images/voice-app.jpg" alt="Voice app" width="100%" />
       <br />
       <b>端侧语音</b><br />
-      SET 打开/收起对话页；在对话页按住 MODE 说话，松开后等待回复。屏幕显示 LISTENING / THINKING / SPEAKING；回复按句排队播放，新 PTT 可打断。
+      Voice App 首页显示 READY 与 TALK；点按 TALK 或按住 MODE 说话，松开后等待回复。屏幕显示 LISTENING / THINKING / SPEAKING；回复按句排队播放，新 PTT 可打断。
     </td>
     <td width="50%">
       <img src="./docs/images/web-console.png" alt="Web console" width="100%" />
       <br />
       <b>局域网中控台</b><br />
-      状态、Wi-Fi、LLM、语音、IM、记忆、技能、能力、文件、WebIM、设备屏幕、安全页集中管理；密钥只显示掩码。
+      状态、Wi-Fi、LLM、语音、IM、记忆、Lua 模块、能力、文件、在线聊天、设备屏幕、应用商店、安全页集中管理；密钥只显示掩码。
     </td>
   </tr>
   <tr>
@@ -105,7 +107,7 @@
       <img src="./docs/images/launcher.jpg" alt="Launcher" width="100%" />
       <br />
       <b>Lua 应用 Launcher</b><br />
-      App Store、接方块、Dino、打地鼠、WiFi、Voice、Flappy Bird 均为独立包，横向翻页；长按进入编辑模式可拖动排序，MODE 退出。
+      App Store、接方块、Dino、打地鼠、WiFi、Voice、Flappy Bird 均为独立包，当前为 1/1 页，每页 3×3 排列；应用数量超出后横向翻页，长按进入编辑模式可拖动排序，MODE 退出。
     </td>
   </tr>
   <tr>
@@ -113,13 +115,13 @@
       <img src="./docs/images/app-store.jpg" alt="App Store" width="100%" />
       <br />
       <b>应用生态（Skills Lab）</b><br />
-      App Store 直连 <code>skills-lab.esp-claw.com</code>，按生态规范拉取目录、安装与更新；服务器地址可在设置页切换。
+      App Store 打开时优先读取已缓存的应用目录，点刷新才联网拉取 <code>skills-lab.esp-claw.com</code>；刷新失败时保留缓存并提示“已显示离线缓存”，服务器地址可在设置页切换。
     </td>
     <td width="50%">
       <img src="./docs/images/wifi-app.jpg" alt="Wi-Fi app" width="100%" />
       <br />
       <b>Wi‑Fi 插件</b><br />
-      项目自有的独立 Lua App：扫描周边热点、显示信号与加密方式，可连接并保存凭据。
+      项目自有的独立 Lua App：扫描周边热点、显示信号与加密方式，可连接并保存凭据。截图中的 SSID 与设备 IP 已替换为示例。
     </td>
   </tr>
   <tr>
@@ -141,6 +143,31 @@
 <img src="./docs/images/board-overview.png" alt="Board" width="60%" />
 
 <b>Korvo1 实机</b>：800×480 RGB 屏、电容触摸、双模拟麦克风、ES8389 codec、OV3660 摄像头、microSD、WS2812。
+
+### 端侧视觉与中文输入
+
+<table>
+  <tr>
+    <td width="33%">
+      <img src="./docs/images/vision-thinking.jpg" alt="Vision thinking" width="100%" />
+      <br />
+      <b>识图 · 拍摄</b><br />
+      在对话页点“看图”，设备摄像头拍摄后先把照片缩略图放进对话，并显示“我在想…”；图像理解在端侧完成。
+    </td>
+    <td width="33%">
+      <img src="./docs/images/vision-answer.jpg" alt="Vision answer" width="100%" />
+      <br />
+      <b>识图 · 场景回答</b><br />
+      模型返回画面里有什么，答复按句进入对话，可继续追问；示例识别出高低床、行李和带图案的床帘。
+    </td>
+    <td width="34%">
+      <img src="./docs/images/ime-zh.png" alt="Chinese IME" width="100%" />
+      <br />
+      <b>中文输入法</b><br />
+      内置拼音候选：输入 <code>你hao</code> 后候选“好 / 号 / 灏 / 豪 / 浩 / 蒿”上屏；英文可直接输入，屏幕键盘与物理按键共用输入框。
+    </td>
+  </tr>
+</table>
 
 ### 中控台界面
 
@@ -164,7 +191,7 @@
       <img src="./docs/images/web-console-memory.png" alt="Console memory" width="100%" />
       <br />
       <b>记忆管理</b><br />
-      “灵魂”（人设）与“身份卡”都是设备上的 Markdown，可在线编辑、保存即生效，Agent 每轮都按它说话。
+      “灵魂”（人设）与“身份卡”都是设备上的 Markdown，可在线编辑、保存即生效，Agent 每轮都按它说话。截图中的记忆内容已隐去。
     </td>
     <td width="50%">
       <img src="./docs/images/web-console-webim.png" alt="Console WebIM" width="100%" />
@@ -173,11 +200,19 @@
       浏览器里和设备共用同一个 Agent：多会话、多轮上下文、支持图片，回答仍由端侧决策与工具链产生。
     </td>
   </tr>
+  <tr>
+    <td colspan="2">
+      <img src="./docs/images/web-console-apps.png" alt="Console Apps store" width="100%" />
+      <br />
+      <b>应用商店（在线目录）</b><br />
+      设备代理拉取 Skills Lab 的 Lua App 目录，支持搜索、分类、可试玩/已安装筛选；<code>simulator: true</code> 的应用可在卡片内在线试玩，安装/卸载直接复用设备 App Store 的下载、校验和发布链路。
+    </td>
+  </tr>
 </table>
 
 ### 屏幕抓取（实机）
 
-设备运行中可随时把当前屏幕抓成 JPEG：RGB 屏的整帧就在 PSRAM 里，直接交给硬件 JPEG 编码，不额外占 CPU。下图为 800×480、q=80 的实际抓帧（约 20 KB）。
+设备运行中可随时把当前屏幕抓成 JPEG：RGB 屏的整帧就在 PSRAM 里，直接交给硬件 JPEG 编码，不额外占 CPU。下图为 800×480 的 Voice App 首页实际抓帧（约 17 KB）。
 
 <img src="./docs/images/screen-capture.jpg" alt="Screen capture" width="100%" />
 
@@ -187,7 +222,8 @@ curl -k -u admin:<console 密码> "https://esp-claw.local/api/screen.jpg?q=80" -
 
 - `q` 有效范围 30–90（超出自动夹住），默认 60；`swap=1` 用于 RGB565 字节序相反（画面偏蓝/偏红）时。
 - 中控台「设备屏幕」页可直接查看，支持手动抓帧、质量选择和 2 秒自动刷新。
-- 覆盖系统壳（首页 / Launcher / 对话页）和 lvgl App；走 `display` 独占的 App（Dino、Flappy Bird、Cloud Catch、Cloud Whack）暂未覆盖。
+- 覆盖系统壳（首页 / Launcher / 对话页）、lvgl App，以及走 `display` 独占的 App（Dino、Flappy Bird、Cloud Catch、Cloud Whack）；独占 App 抓取的是最近一次提交的完整帧。
+- 抓帧与 App 启动/停止共用显示锁，切换会话时会等待当前抓帧完成，避免取到已释放的画面。
 - 与中控台共用 console 鉴权，只开在局域网 HTTPS（443）上。
 
 ### 当前系统壳交互（已烧录）
@@ -274,7 +310,7 @@ application/edge_agent/
 │  └─ captive_dns/               # AP 阶段 DNS 劫持
 ├─ fatfs_image/system/
 │  ├─ apps/                      # app_store / voice / dino / flappybird / 接方块 / 打地鼠
-│  ├─ skills/                    # builtin_lua_modules / camera_vision
+│  ├─ skills/                    # builtin_lua_modules / device_capability_map / camera_vision
 │  └─ persona.md                 # 默认人设
 └─ boards/espressif/esp32_s31_korvo1/
 
@@ -482,10 +518,13 @@ https://192.168.1.23/
 | IM | Telegram / QQ / 飞书 / 微信 |
 | Memory | 长期记忆与会话 |
 | Skills | 设备技能启停与查看 |
+| Apps | 联网浏览 Skills Lab 应用目录、在线预览、安装/卸载 Lua 小应用 |
 | Capabilities | 能力注册与调试 |
 | Files | SYSTEM/DATA 文件浏览与上传 |
 | WebIM / WebReq | 网页聊天与请求调试 |
 | Security | HTTPS 状态、修改中控台密码 |
+
+Apps 页通过设备代理读取 `skills-lab.esp-claw.com/raw/apps-data.json`，目录里的 `simulator: true` 应用会嵌入 `simulator.esp-claw.com` 在线试玩；安装复用设备端 App Store 的 `store_worker.lua`，与设备 App Store 共用同一套下载、校验和发布流程。依赖 IMU、红外等外设的应用没有在线试玩，只能在设备上运行。
 
 改完密码后，记得同步更新 `secrets.local.json`，否则下次 `provision.py --lan` 会 401。
 

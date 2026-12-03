@@ -31,6 +31,24 @@ static void free_context_provider_storage(claw_core_state_t *core)
     core->context_provider_capacity = 0;
 }
 
+static void claw_core_image_config_from_core(claw_core_image_config_t *dst,
+                                             const claw_core_config_t *config)
+{
+    memset(dst, 0, sizeof(*dst));
+    dst->vision_mode = (char *)config->image_vision_mode;
+    dst->vision_api_key = (char *)config->image_vision_api_key;
+    dst->vision_base_url = (char *)config->image_vision_base_url;
+    dst->vision_model = (char *)config->image_vision_model;
+    dst->vision_timeout_ms = config->image_vision_timeout_ms;
+    dst->vision_max_tokens = config->image_vision_max_tokens;
+    dst->gen_enabled = config->image_gen_enabled;
+    dst->gen_api_key = (char *)config->image_gen_api_key;
+    dst->gen_base_url = (char *)config->image_gen_base_url;
+    dst->gen_model = (char *)config->image_gen_model;
+    dst->gen_size = (char *)config->image_gen_size;
+    dst->gen_timeout_ms = config->image_gen_timeout_ms;
+}
+
 static void claw_core_free_runtime(claw_core_state_t *core)
 {
     if (!core) {
@@ -41,8 +59,13 @@ static void claw_core_free_runtime(claw_core_state_t *core)
     free(core->system_prompt);
     claw_core_llm_config_free(&core->llm_config);
     claw_llm_runtime_deinit(core->llm_runtime);
+    claw_core_image_config_free(&core->image_config);
+    claw_llm_runtime_deinit(core->image_vision_runtime);
     if (core->llm_lock) {
         vSemaphoreDelete(core->llm_lock);
+    }
+    if (core->image_lock) {
+        vSemaphoreDelete(core->image_lock);
     }
     if (core->request_queue) {
         claw_core_request_item_t *item = calloc(1, sizeof(*item));
@@ -72,6 +95,7 @@ static void claw_core_free_runtime(claw_core_state_t *core)
 esp_err_t claw_core_create(const claw_core_config_t *config, claw_core_handle_t *out_core)
 {
     claw_core_state_t *core = NULL;
+    claw_core_image_config_t image_config = {0};
     claw_core_llm_config_t llm_config = {0};
     esp_err_t err;
     uint32_t request_queue_len;
@@ -131,8 +155,10 @@ esp_err_t claw_core_create(const claw_core_config_t *config, claw_core_handle_t 
     core->response_lock = xSemaphoreCreateMutex();
     core->inflight_lock = xSemaphoreCreateMutex();
     core->llm_lock = xSemaphoreCreateMutex();
+    core->image_lock = xSemaphoreCreateMutex();
     if (!core->request_queue || !core->response_queue ||
-            !core->response_lock || !core->inflight_lock || !core->llm_lock) {
+            !core->response_lock || !core->inflight_lock || !core->llm_lock ||
+            !core->image_lock) {
         claw_core_free_runtime(core);
         return ESP_ERR_NO_MEM;
     }
@@ -157,6 +183,13 @@ esp_err_t claw_core_create(const claw_core_config_t *config, claw_core_handle_t 
         return err;
     }
 
+    claw_core_image_config_from_core(&image_config, config);
+    err = claw_core_image_config_copy(&core->image_config, &image_config);
+    if (err != ESP_OK) {
+        claw_core_free_runtime(core);
+        return err;
+    }
+
     core->initialized = true;
     *out_core = core;
     ESP_LOGI(core->log_tag, "Initialized");
@@ -168,6 +201,8 @@ esp_err_t claw_core_update_llm_config(claw_core_handle_t core,
 {
     claw_core_llm_config_t next = {0};
     claw_core_llm_config_t copied = {0};
+    claw_core_image_config_t image_next = {0};
+    claw_core_image_config_t image_copied = {0};
     esp_err_t err;
 
     if (!core || !core->initialized || !config) {
@@ -194,6 +229,13 @@ esp_err_t claw_core_update_llm_config(claw_core_handle_t core,
         return err;
     }
 
+    claw_core_image_config_from_core(&image_next, config);
+    err = claw_core_image_config_copy(&image_copied, &image_next);
+    if (err != ESP_OK) {
+        claw_core_llm_config_free(&copied);
+        return err;
+    }
+
     if (core->llm_lock) {
         xSemaphoreTake(core->llm_lock, portMAX_DELAY);
     }
@@ -203,6 +245,17 @@ esp_err_t claw_core_update_llm_config(claw_core_handle_t core,
     core->llm_config = copied;
     if (core->llm_lock) {
         xSemaphoreGive(core->llm_lock);
+    }
+
+    if (core->image_lock) {
+        xSemaphoreTake(core->image_lock, portMAX_DELAY);
+    }
+    claw_llm_runtime_deinit(core->image_vision_runtime);
+    core->image_vision_runtime = NULL;
+    claw_core_image_config_free(&core->image_config);
+    core->image_config = image_copied;
+    if (core->image_lock) {
+        xSemaphoreGive(core->image_lock);
     }
 
     ESP_LOGI(core->log_tag,

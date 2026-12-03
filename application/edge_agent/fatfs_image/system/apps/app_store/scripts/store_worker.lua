@@ -53,11 +53,24 @@ local function call(name, payload)
     return out
 end
 
-local function fetch(path, target, limit)
+local CATALOG_TIMEOUT_MS = 30000
+local FILE_TIMEOUT_MS = 45000
+local FETCH_ATTEMPTS = 2
+
+local function fetch_once(path, target, limit, timeout_ms)
     cancelled()
-    -- Keep a failed catalog/network request short enough that MODE exit and
-    -- the task panel can stop the worker promptly.
-    local request = { url = a.server .. path, method = "GET", timeout_ms = target and 10000 or 5000 }
+    local request = {
+        url = a.server .. path,
+        method = "GET",
+        timeout_ms = timeout_ms,
+        -- Cloudflare keeps the connection alive after the headers, and the
+        -- ESP HTTP client can then wait forever for the body. A short-lived
+        -- connection makes 27KB+ catalog and package downloads deterministic.
+        -- Force an uncompressed response with a Content-Length. Without this,
+        -- Cloudflare serves the catalog chunked and the ESP HTTP client can
+        -- abort mid-body, and some cached assets never answer at all.
+        headers = { ["Connection"] = "close", ["Accept-Language"] = "zh-CN", ["Accept-Encoding"] = "identity" },
+    }
     if target then request.save_path, request.max_file_bytes = target, limit or 10 * 1024 * 1024
     else request.max_body_bytes = 60000 end
     local out = call("http_request", request)
@@ -69,9 +82,29 @@ local function fetch(path, target, limit)
     if not target then return json.decode(assert(out:match("^[^\n]*\n(.*)$"), "missing response body")) end
 end
 
+local function fetch(path, target, limit)
+    local timeout_ms = target and FILE_TIMEOUT_MS or CATALOG_TIMEOUT_MS
+    local last_err
+    for attempt = 1, FETCH_ATTEMPTS do
+        local ok, result = pcall(fetch_once, path, target, limit, timeout_ms)
+        if ok then return result end
+        last_err = result
+        if attempt < FETCH_ATTEMPTS then
+            progress(tr("Retrying ", "正在重试 ") .. path)
+        end
+    end
+    error(last_err)
+end
+
 local function refresh()
     progress(tr("Fetching app catalog", "正在获取应用目录"))
-    local entries = fetch("/raw/apps-data.json")
+    -- Stream the catalog to disk instead of buffering the whole 27KB body in
+    -- internal RAM; the console HTTPS server is using that same small heap.
+    local catalog_path = cache .. "/catalog.download.json"
+    fetch("/raw/apps-data.json", catalog_path, 60000)
+    local raw = storage.read_file(catalog_path)
+    storage.remove(catalog_path)
+    local entries = json.decode(assert(raw, "empty catalog"))
     assert(type(entries) == "table", "invalid catalog")
     local list, seen = {}, {}
     for _, item in ipairs(entries) do
@@ -91,16 +124,6 @@ local function refresh()
     storage.write_file(cache .. "/catalog.tmp", json.encode(list))
     if storage.exists(cache .. "/catalog.json") then storage.remove(cache .. "/catalog.json") end
     storage.rename(cache .. "/catalog.tmp", cache .. "/catalog.json")
-    -- Icons are optional; a missing image must not hide the catalog.
-    for i, item in ipairs(list) do
-        cancelled()
-        local target = cache .. "/" .. item.id .. ".jpg"
-        if valid_path(item.icon) and not storage.exists(target) then
-            progress(tr("Caching icon ", "正在缓存图标 ") .. i .. "/" .. #list)
-            local ok, err = pcall(fetch, "/raw/apps/" .. item.id .. "/" .. encode(item.icon), target, 65536)
-            if not ok then print("[AppStore] icon " .. item.id .. ": " .. tostring(err)) end
-        end
-    end
     cancelled()
 end
 

@@ -60,6 +60,35 @@ function(lua_module_builder_configure_builtin_lua_sync)
         VERBATIM
     )
 
+    set(project_root "${CMAKE_SOURCE_DIR}/../..")
+    set(app_claw_dir "${project_root}/components/common/app_claw")
+    set(device_skill_dir "${tools_dir}/../skills/device_capability_map")
+    add_custom_target(lua_module_builder_generate_device_capability_map_skill ALL
+        COMMAND ${python}
+                "${tools_dir}/generate_device_capability_map_skill.py"
+                ${common_script_args}
+                --sdkconfig "${CMAKE_BINARY_DIR}/config/sdkconfig.h"
+                --board-metadata-yaml "${CMAKE_SOURCE_DIR}/components/gen_bmgr_codes/gen_board_metadata.yaml"
+                --board-generator "${project_root}/components/claw_capabilities/cap_boards/tools/generate_board_skill.py"
+                --lua-modules-dir "${project_root}/components/lua_modules"
+                --system-apps-dir "${CMAKE_SOURCE_DIR}/fatfs_image/system/apps"
+                --plugin-apps-dir "${project_root}/plugin_apps"
+                --output-dir "${device_skill_dir}"
+        DEPENDS
+                "${tools_dir}/generate_device_capability_map_skill.py"
+                "${tools_dir}/lua_sync_common.py"
+                "${CMAKE_BINARY_DIR}/project_description.json"
+                "${CMAKE_BINARY_DIR}/config/sdkconfig.h"
+                "${CMAKE_SOURCE_DIR}/components/gen_bmgr_codes/gen_board_metadata.yaml"
+                "${project_root}/components/claw_capabilities/cap_boards/tools/generate_board_skill.py"
+                "${app_claw_dir}/app_lua_modules.c"
+                "${app_claw_dir}/app_capabilities.c"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        VERBATIM
+    )
+    add_dependencies(lua_module_builder_generate_device_capability_map_skill
+        lua_module_builder_generate_builtin_lua_modules_skill)
+
     add_custom_target(lua_module_builder_sync_docs ALL
         COMMAND ${python}
                 "${tools_dir}/sync_lua_module_docs.py"
@@ -82,6 +111,7 @@ function(lua_module_builder_configure_builtin_lua_sync)
 
     if(COMMAND skill_builder_add_target)
         skill_builder_add_target(lua_module_builder_generate_builtin_lua_modules_skill)
+        skill_builder_add_target(lua_module_builder_generate_device_capability_map_skill)
     else()
         message(WARNING
             "lua_module_builder builtin Lua modules skill generation is enabled without skill_builder; generated skill markdown will not be synced."

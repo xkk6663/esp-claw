@@ -86,6 +86,7 @@ esp_err_t http_server_send_setup_page(httpd_req_t *req);
 esp_err_t http_server_register_portal_routes(httpd_handle_t server);
 esp_err_t http_server_register_setup_routes(httpd_handle_t server);
 esp_err_t http_server_register_console_routes(httpd_handle_t server);
+esp_err_t http_server_register_appstore_routes(httpd_handle_t server);
 
 esp_err_t http_server_register_assets_routes(httpd_handle_t server);
 esp_err_t http_server_register_capabilities_routes(httpd_handle_t server);

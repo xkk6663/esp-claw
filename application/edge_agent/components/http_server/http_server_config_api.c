@@ -58,6 +58,19 @@ static const config_field_def_t CONFIG_FIELDS[] = {
     CONFIG_FIELD("llm",          llm_supports_vision),
     CONFIG_FIELD("llm",          llm_image_remote_url_only),
 
+    CONFIG_FIELD("image",        image_vision_mode),
+    CONFIG_FIELD("image",        image_vision_api_key),
+    CONFIG_FIELD("image",        image_vision_base_url),
+    CONFIG_FIELD("image",        image_vision_model),
+    CONFIG_FIELD("image",        image_vision_timeout_ms),
+    CONFIG_FIELD("image",        image_vision_max_tokens),
+    CONFIG_FIELD("image",        image_gen_enabled),
+    CONFIG_FIELD("image",        image_gen_api_key),
+    CONFIG_FIELD("image",        image_gen_base_url),
+    CONFIG_FIELD("image",        image_gen_model),
+    CONFIG_FIELD("image",        image_gen_size),
+    CONFIG_FIELD("image",        image_gen_timeout_ms),
+
     CONFIG_FIELD("im",           qq_app_id),
     CONFIG_FIELD("im",           qq_app_secret),
     CONFIG_FIELD("im",           qq_msg_type),
@@ -216,6 +229,8 @@ static bool is_sensitive_config_field(const char *name)
         "search_bocha_key",
         "asr_api_key",
         "tts_api_key",
+        "image_vision_api_key",
+        "image_gen_api_key",
         NULL,
     };
 
@@ -456,16 +471,32 @@ static esp_err_t config_post_handler(httpd_req_t *req)
             return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Search setting is too long");
         }
         if (strcmp(field->name, "llm_max_tokens") == 0 ||
-                strcmp(field->name, "llm_default_image_max_bytes") == 0) {
+                strcmp(field->name, "llm_default_image_max_bytes") == 0 ||
+                strcmp(field->name, "image_vision_timeout_ms") == 0 ||
+                strcmp(field->name, "image_vision_max_tokens") == 0 ||
+                strcmp(field->name, "image_gen_timeout_ms") == 0) {
             if (!is_positive_decimal_string(item->valuestring)) {
                 cJSON_Delete(root);
                 free(config);
                 return httpd_resp_send_err(req,
                                            HTTPD_400_BAD_REQUEST,
-                                           strcmp(field->name, "llm_max_tokens") == 0 ?
-                                               "llm_max_tokens must be a positive integer" :
-                                               "llm_default_image_max_bytes must be a positive integer");
+                                           "Image and LLM numeric settings must be positive integers");
             }
+        }
+        if (strcmp(field->name, "image_vision_mode") == 0 &&
+                strcmp(item->valuestring, "main") != 0 &&
+                strcmp(item->valuestring, "api") != 0) {
+            cJSON_Delete(root);
+            free(config);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                       "image_vision_mode must be main/api");
+        }
+        if (strcmp(field->name, "image_gen_enabled") == 0 &&
+                !is_boolean_string(item->valuestring)) {
+            cJSON_Delete(root);
+            free(config);
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                                       "image_gen_enabled must be true/false");
         }
         if ((strcmp(field->name, "llm_supports_tools") == 0 ||
                 strcmp(field->name, "llm_supports_vision") == 0 ||

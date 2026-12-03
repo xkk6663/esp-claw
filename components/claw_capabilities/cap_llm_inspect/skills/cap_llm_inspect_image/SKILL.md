@@ -22,6 +22,11 @@ Use this skill when the user wants the device to inspect a local image and descr
 ## Available capability
 - `inspect_image`: analyze one local image from an absolute path using a prompt that says what to inspect.
 
+## Vision source
+- Image settings choose how `inspect_image` reaches a vision model.
+- `main`: follows the main LLM. The main model must support image input.
+- `api`: uses the separate vision API key, base URL, and model configured under Image settings.
+
 ## Calling rules
 - Call `inspect_image` directly.
 - Always pass an absolute local file path in `path`.

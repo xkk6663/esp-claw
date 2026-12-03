@@ -39,6 +39,9 @@ const LlmPage = lazy(() => import('./pages/LlmPage').then((mod) => ({ default: m
 const VoicePage = lazy(() =>
   import('./pages/VoicePage').then((mod) => ({ default: mod.VoicePage })),
 );
+const ImagePage = lazy(() =>
+  import('./pages/ImagePage').then((mod) => ({ default: mod.ImagePage })),
+);
 const SecurityPage = lazy(() =>
   import('./pages/SecurityPage').then((mod) => ({ default: mod.SecurityPage })),
 );
@@ -57,6 +60,9 @@ const WebImPage = lazy(() =>
 );
 const ScreenPage = lazy(() =>
   import('./pages/ScreenPage').then((mod) => ({ default: mod.ScreenPage })),
+);
+const AppsPage = lazy(() =>
+  import('./pages/AppsPage').then((mod) => ({ default: mod.AppsPage })),
 );
 const SetupWizardPage = lazy(() =>
   import('./pages/SetupWizardPage').then((mod) => ({ default: mod.SetupWizardPage })),
@@ -298,6 +304,9 @@ const App: Component = () => {
                       <Show when={currentTab() === 'voice'}>
                         <VoicePage />
                       </Show>
+                      <Show when={currentTab() === 'image'}>
+                        <ImagePage />
+                      </Show>
                       <Show when={currentTab() === 'security'}>
                         <SecurityPage />
                       </Show>
@@ -323,6 +332,9 @@ const App: Component = () => {
                       </Show>
                       <Show when={currentTab() === 'screen'}>
                         <ScreenPage />
+                      </Show>
+                      <Show when={currentTab() === 'apps'}>
+                        <AppsPage />
                       </Show>
                       <Show when={currentTab() === 'capabilities'}>
                         <CapabilitiesPage

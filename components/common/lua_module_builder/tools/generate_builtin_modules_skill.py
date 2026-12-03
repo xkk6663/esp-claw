@@ -85,7 +85,9 @@ def render_generated_skill(entries: list[dict]) -> str:
     lines.extend(['To read documentation for a module, call `read_file("{CUR_SKILL_DIR}/scripts/docs/<Doc file path>")`.',
                   'To read a module test script, call `read_file("{CUR_SKILL_DIR}/scripts/builtin/test/<Test script path>")`.',
                   'Read all the files you need in one go as much as possible.'])
-    lines.extend(['Do not fabricate functions that are not documented.', ''])
+    lines.extend(['Do not fabricate functions that are not documented.',
+                  'This index covers every documented module package. It is not a per-build availability list. '
+                  'Before importing a module, read `device_capability_map` and use only the modules listed as compiled in this firmware.', ''])
     lines.extend(['| Module | Doc file path | Test script path |', '| --- | --- | --- |'])
     for entry in entries:
         # Keep this generated skill as a compact index. The full docs and test scripts are synced into FATFS directories.

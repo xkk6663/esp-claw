@@ -12,6 +12,7 @@ idf_component_register(
         "src/claw_core_utils.c"
         "src/claw_task.c"
         "src/claw_core_llm.c"
+        "src/claw_core_image.c"
         "src/llm/claw_llm_runtime.c"
         "src/llm/claw_llm_http_transport.c"
         "src/llm/backends/claw_llm_backend_anthropic.c"

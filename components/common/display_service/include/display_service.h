@@ -77,6 +77,7 @@ typedef struct {
     int y_start;
     int x_end;
     int y_end;
+    /** Pointer to the first pixel of this rect inside the app framebuffer. */
     const void *frame_buffer;
     /** Source row stride in bytes; zero means tightly packed rows. */
     size_t stride_bytes;
@@ -137,15 +138,18 @@ esp_err_t display_service_lock(void);
 void display_service_unlock(void);
 
 /**
- * @brief Snapshot the LVGL screen into a newly allocated RGB565 draw buffer.
+ * @brief Snapshot the visible screen into a newly allocated RGB565 draw buffer.
  *
  * The capture runs under the display service lock, so it may be called from any
- * task. It reflects what LVGL is currently presenting. While an exclusive RAW
- * session (e.g. a `display` Lua app) owns the panel there is no LVGL frame to
- * read, and NULL is returned.
+ * task. For the LVGL shell and exclusive-LVGL scenes it snapshots the active
+ * LVGL screen. While an exclusive RAW session (e.g. a `display` Lua app) owns
+ * the panel it copies the most recent full frame submitted by that session;
+ * partial-frame apps may show tearing, but the frame pointer is invalidated
+ * before the app's buffer is released.
  *
  * @return draw buffer owned by the caller (release with lv_draw_buf_destroy),
- *         or NULL when the display is not running or a RAW session is active.
+ *         or NULL when the display is not running or no frame has been
+ *         presented yet.
  */
 lv_draw_buf_t *display_service_capture_rgb565(void);
 

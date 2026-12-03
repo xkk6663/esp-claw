@@ -156,6 +156,19 @@ typedef struct {
     bool supports_tools;
     bool supports_vision;
     bool image_remote_url_only;
+    /* Vision source: "main" follows the main LLM; "api" uses the fields below. */
+    const char *image_vision_mode;
+    const char *image_vision_api_key;
+    const char *image_vision_base_url;
+    const char *image_vision_model;
+    uint32_t image_vision_timeout_ms;
+    uint32_t image_vision_max_tokens;
+    bool image_gen_enabled;
+    const char *image_gen_api_key;
+    const char *image_gen_base_url;
+    const char *image_gen_model;
+    const char *image_gen_size;
+    uint32_t image_gen_timeout_ms;
     const char *system_prompt;
     claw_core_persist_context_fn persist_context;
     void *persist_context_user_ctx;

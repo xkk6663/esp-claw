@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "cap_lua.h"
 #include "esp_heap_caps.h"
@@ -935,6 +936,7 @@ static int lua_module_image_save_file(lua_State *L)
     const char *path = luaL_checkstring(L, 1);
     lua_image_file_format_t format = lua_image_guess_file_format(path);
     lua_image_view_t view = {0};
+    char *temp_path = NULL;
     FILE *file = NULL;
     esp_err_t err;
 
@@ -947,23 +949,55 @@ static int lua_module_image_save_file(lua_State *L)
         return luaL_error(L, "image.save_file failed to encode JPEG: %s", esp_err_to_name(err));
     }
 
-    file = fopen(path, "wb");
+    /* Write to a sibling .jpg temporary file first, then replace the target.
+     * The UI polls the target path while the camera task writes, so exposing
+     * a truncated JPEG to LVGL can hang its image decoder. */
+    size_t temp_path_size = strlen(path) + sizeof(".tmp.jpg");
+    temp_path = malloc(temp_path_size);
+    if (temp_path == NULL) {
+        lua_image_release_view(&view);
+        return luaL_error(L, "image.save_file out of memory for %s", path);
+    }
+    snprintf(temp_path, temp_path_size, "%s.tmp.jpg", path);
+
+    file = fopen(temp_path, "wb");
     if (file == NULL) {
         lua_image_release_view(&view);
+        free(temp_path);
         return luaL_error(L, "image.save_file failed to open %s: errno=%d", path, errno);
     }
     if (fwrite(view.data, 1, view.bytes, file) != view.bytes) {
         fclose(file);
+        (void)unlink(temp_path);
         lua_image_release_view(&view);
+        free(temp_path);
         return luaL_error(L, "image.save_file write failed for %s", path);
     }
     if (fclose(file) != 0) {
-        ESP_LOGE(TAG, "close JPEG output file failed: %s errno=%d", path, errno);
+        ESP_LOGE(TAG, "close JPEG output file failed: %s errno=%d", temp_path, errno);
+        (void)unlink(temp_path);
         lua_image_release_view(&view);
+        free(temp_path);
         return luaL_error(L, "image.save_file close failed for %s", path);
     }
 
+    if (unlink(path) != 0 && errno != ENOENT) {
+        const int error = errno;
+        (void)unlink(temp_path);
+        lua_image_release_view(&view);
+        free(temp_path);
+        return luaL_error(L, "image.save_file failed to replace %s: %s", path, strerror(error));
+    }
+    if (rename(temp_path, path) != 0) {
+        const int error = errno;
+        (void)unlink(temp_path);
+        lua_image_release_view(&view);
+        free(temp_path);
+        return luaL_error(L, "image.save_file failed to publish %s: %s", path, strerror(error));
+    }
+
     lua_image_release_view(&view);
+    free(temp_path);
     return 0;
 }
 

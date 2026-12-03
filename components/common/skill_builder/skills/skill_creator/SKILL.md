@@ -64,7 +64,8 @@ After the frontmatter, add exactly one H1 title and only the instructions needed
 ## Create Or Update
 
 1. Resolve `<SKILLS_ROOT>` and inspect the target Skill before changing it.
-2. Read the package spec and confirm that the requested behavior can be implemented with currently available capabilities or Lua modules.
+2. Activate `device_capability_map` and confirm that the requested behavior can be implemented with currently compiled capabilities or Lua modules. If a required module or capability is absent, report the limitation and use `plan_mode` instead of inventing an API.
+3. Read the package spec and confirm that the requested behavior can be implemented with currently available capabilities or Lua modules.
 3. Design the smallest complete set of files. Do not add placeholder references, scripts, or assets.
 4. For a new Skill, write supporting files first and `SKILL.md` last. For an update, inspect the existing payload, preserve unrelated content, write changed supporting files first, and update `SKILL.md` last.
 5. Read back the changed text files and check paths, frontmatter JSON, Skill id, capability groups, and documented script arguments.

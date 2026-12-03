@@ -2,6 +2,8 @@
 local display = require("display")
 local delay = require("delay")
 local audio = require("audio")
+local control_ok, control = pcall(require, "app_control")
+local json_ok, json = pcall(require, "json")
 
 local scr = display.open()
 local info = scr:info()
@@ -91,6 +93,60 @@ local function poll_touch()
     return nil
 end
 
+local function app_state()
+    if not json_ok then return "{}" end
+    return json.encode({
+        score = score,
+        time = left,
+        mole = cur,
+        paused = paused,
+        over = over,
+        running = running,
+    })
+end
+
+local function app_tap(args)
+    local data = {}
+    if json_ok and type(args) == "string" and args ~= "" then
+        local ok, decoded = pcall(json.decode, args)
+        if ok and type(decoded) == "table" then data = decoded end
+    end
+    local index = tonumber(data.index or data.mole)
+    if not index then
+        index = cur
+    end
+    if not paused and not over and index == cur then
+        score = score + 1
+        beep(1300, 45)
+        next_mole()
+    end
+    return app_state()
+end
+
+local function app_pause()
+    if not over then
+        paused = not paused
+        beep(700, 60)
+    end
+    return app_state()
+end
+
+local function app_restart()
+    score, paused, over, left, acc = 0, false, false, 45, 1000
+    next_mole()
+    return app_state()
+end
+
+local function app_register_actions()
+    if not control_ok then return end
+    control.register({
+        state = app_state,
+        tap = app_tap,
+        pause = app_pause,
+        restart = app_restart,
+    })
+end
+
 local function draw()
     scr:begin({ clear = 0xFF0B1220 })
     for i = 1, #holes do
@@ -121,8 +177,10 @@ end
 
 score, paused, over, left, acc = 0, false, false, 45, 1000
 next_mole()
+app_register_actions()
 local ticker = delay.periodic(33)
 while running do
+    if control_ok then pcall(control.process) end
     local x, y, e = poll_touch()
     if x and e == 0 and not paused and not over then
         local hx, hy = holes[cur][1], holes[cur][2]

@@ -247,6 +247,7 @@ myled.set(false)  -- 熄灭
 构建系统会收集参与构建的组件的受管资源，并同步到只读的 SYSTEM 镜像。
 库的输出根目录由应用配置决定；在 `edge_agent` 中为 `/system/scripts/builtin`，即 `require()` 的搜索路径。
 模块文档和测试打包进生成的 `builtin_lua_modules` skill，通过该 skill 的 `{CUR_SKILL_DIR}` 读取。
+构建期还会生成 `device_capability_map` skill：它从当前 `sdkconfig.h`、`app_lua_modules.c`、`app_capabilities.c` 和板级 metadata 提取本固件**真正编译**的 Lua 模块、实际注册的 capability group、GPIO 占用与未编译模块。创建 App / Skill 时应先读它，不要从完整模块文档索引推断当前设备可用性。
 
 | 源路径 | 同步输出 |
 |--------|----------|

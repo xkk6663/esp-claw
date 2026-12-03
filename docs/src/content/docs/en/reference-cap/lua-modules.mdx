@@ -247,6 +247,7 @@ Just like `cap_*` modules, **each `lua_module_*` / `lua_driver_*` should ship a 
 The build system collects the managed resources of the built components and syncs them into the read-only SYSTEM image.
 The library output root is application-specific; in `edge_agent` it is `/system/scripts/builtin`, the `require()` search path.
 Module docs and tests are bundled into the generated `builtin_lua_modules` skill and read through its `{CUR_SKILL_DIR}`.
+The build also generates the `device_capability_map` skill from the current `sdkconfig.h`, `app_lua_modules.c`, `app_capabilities.c`, and board metadata. It lists the Lua modules actually compiled into this firmware, the registered capability groups, occupied GPIOs, and modules that are not compiled. Read it before creating an App or Skill instead of inferring availability from the full module documentation index.
 
 | Source path | Sync output |
 |-------------|-------------|

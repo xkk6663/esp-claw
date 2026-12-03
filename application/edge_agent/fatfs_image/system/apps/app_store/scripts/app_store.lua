@@ -1,5 +1,6 @@
 local lvgl, storage, json = require("lvgl"), require("storage"), require("json")
 local thread, image, delay = require("thread"), require("image"), require("delay")
+local control = require("app_control")
 local display_shape = require("display_shape")
 local scripts = assert(debug.getinfo(1, "S").source:match("^@(.*)/[^/]+$"))
 local root = storage.get_root_dir()
@@ -37,7 +38,7 @@ local T = {
         peripherals = "Peripherals: ", uninstall_hint = "Tap again to uninstall", uninstall_confirm = "Uninstall this app? Its files will be deleted.", working = "Working...",
         protected = "Built-in / Current app", confirm_uninstall = "Confirm uninstall", uninstall = "Uninstall app", install = "Install app", cancelled = "Operation cancelled",
         storage_failed = "Storage full or write failed", already_installed = "App installed. Tap Refresh.", allowlist = "Add server to HTTP allowlist",
-        failed = "Failed. Check network and retry.", app_store = "App Store", settings = "Settings",
+        failed = "Failed. Check network and retry.", offline_cached = "Offline cache shown. Refresh failed.", app_store = "App Store", settings = "Settings",
         installed_done = "Installed. Open from Launcher.", done = "Done", language = "Language", server = "Server URL", save = "Save changes",
         clear_cache = "Clear cache", clear_apps = "Clear apps", confirm_cache = "Tap Clear cache again", confirm_apps = "Tap Clear apps again",
         cache_cleared = "Cache cleared", apps_cleared = "Apps cleared", saved = "Settings saved", invalid_url = "Use http(s)://host[:port]",
@@ -49,7 +50,7 @@ local T = {
         empty = "暂无应用，请点击刷新", local_app = "本地应用", builtin = "内置", installed = "已安装", available = "可安装", peripherals = "外设：",
         uninstall_hint = "再次点击确认卸载", uninstall_confirm = "确认卸载此应用？应用文件将被删除。", working = "处理中…", protected = "内置 / 当前应用",
         confirm_uninstall = "确认卸载", uninstall = "卸载应用", install = "安装应用", cancelled = "操作已取消", storage_failed = "存储不足或写入失败",
-        already_installed = "应用已安装，请刷新", allowlist = "请将服务器加入 HTTP 白名单", failed = "操作失败，请检查网络",
+        already_installed = "应用已安装，请刷新", allowlist = "请将服务器加入 HTTP 白名单", failed = "操作失败，请检查网络", offline_cached = "刷新失败，已显示离线缓存",
         app_store = "应用商店", settings = "设置", installed_done = "安装完成，请从桌面启动", done = "操作完成", language = "语言",
         server = "服务器 URL", save = "保存更改", clear_cache = "清空缓存", clear_apps = "清空应用", confirm_cache = "再次点击清空缓存",
         confirm_apps = "再次点击清空应用", cache_cleared = "缓存已清空", apps_cleared = "应用已清空", saved = "设置已保存",
@@ -309,6 +310,40 @@ local function perform_item_action()
         confirm, notice, dirty = true, t("uninstall_hint"), true
     end
 end
+
+local function control_state()
+    local installed_count = 0
+    for _, item in ipairs(items) do if installed(item.id) then installed_count = installed_count + 1 end end
+    return json.encode({
+        page = page,
+        selected = selected and selected.id or "",
+        task = task or "",
+        notice = notice,
+        items = #items,
+        installed = installed_count,
+    })
+end
+
+control.register({
+    state = control_state,
+    refresh = function()
+        if not task and not worker_active() then start("catalog") end
+        return control_state()
+    end,
+    install = function(args)
+        local ok, data = pcall(json.decode, args or "{}")
+        if not ok or type(data) ~= "table" or type(data.id) ~= "string" then
+            return json.encode({ ok = false, error = "invalid args" })
+        end
+        if task or worker_active() then return json.encode({ ok = false, error = "busy" }) end
+        local item
+        for _, entry in ipairs(items) do if entry.id == data.id then item = entry; break end end
+        if not item then return json.encode({ ok = false, error = "not found" }) end
+        selected, page, confirm = item, "detail", false
+        start("install", item)
+        return control_state()
+    end,
+})
 
 -- external_action leaves the install/uninstall button to the caller, e.g. the round footer.
 local function render_detail(parent, x, y, w, h, external_action)
@@ -665,9 +700,13 @@ local function run()
     screen:clear_flag("SCROLLABLE")
     screen:load()
     reload()
-    start("catalog")
+    -- Opening with a cached catalog is instant and avoids competing with the
+    -- display app for heap during the first seconds after launch. Tap Refresh
+    -- or use the semantic "refresh" action to hit the network.
+    if #items == 0 then start("catalog") else notice = t("ready") end
     local ticks = 0
     while running do
+        control.process()
         lvgl.process_events(0)
         if dirty and not url_editor then dirty = false; render() end
         ticks = ticks + 1
@@ -685,7 +724,13 @@ local function run()
             end
             if task and not worker_active() then
                 local result = read(cache .. "/result.json")
-                notice = result and result.ok and (task == "install" and t("installed_done") or task == "clear_apps" and t("apps_cleared") or t("done")) or failure(result)
+                if result and result.ok then
+                    notice = task == "install" and t("installed_done") or task == "clear_apps" and t("apps_cleared") or t("done")
+                elseif task == "catalog" and #items > 0 then
+                    notice = t("offline_cached")
+                else
+                    notice = failure(result)
+                end
                 task, percent = nil, 0
                 reload()
                 if closing then running = false end

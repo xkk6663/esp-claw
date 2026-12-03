@@ -61,9 +61,25 @@ typedef struct {
     volatile bool *stop_requested;
 } cap_lua_job_ctx_t;
 
+typedef struct {
+    SemaphoreHandle_t lock;
+    SemaphoreHandle_t done;
+    bool request_pending;
+    bool in_progress;
+    bool abandoned;
+    bool response_valid;
+    bool ok;
+    uint32_t generation;
+    uint32_t response_generation;
+    char action[CAP_LUA_APP_ACTION_MAX];
+    char args[CAP_LUA_APP_ARGS_MAX];
+    char result[CAP_LUA_APP_RESULT_MAX];
+} cap_lua_app_action_slot_t;
+
 static SemaphoreHandle_t s_job_lock;
 static SemaphoreHandle_t s_event_lock;
 static EXT_RAM_BSS_ATTR cap_lua_job_record_t s_jobs[CAP_LUA_ASYNC_MAX_JOBS];
+static EXT_RAM_BSS_ATTR cap_lua_app_action_slot_t s_app_actions[CAP_LUA_ASYNC_MAX_JOBS];
 static SemaphoreHandle_t s_slot_terminal_sem[CAP_LUA_ASYNC_MAX_JOBS];
 static size_t s_running_jobs;
 static bool s_runner_started;
@@ -242,6 +258,42 @@ static void cap_lua_clear_slot(cap_lua_job_record_t *job)
     free(job->summary);
     free(job->log_buf);
     memset(job, 0, sizeof(*job));
+}
+
+static void cap_lua_app_action_clear_locked(cap_lua_app_action_slot_t *action)
+{
+    action->request_pending = false;
+    action->in_progress = false;
+    action->abandoned = false;
+    action->response_valid = false;
+    action->ok = false;
+    action->response_generation = 0;
+    action->action[0] = '\0';
+    action->args[0] = '\0';
+    action->result[0] = '\0';
+}
+
+static void cap_lua_app_action_abort_locked(cap_lua_app_action_slot_t *action,
+                                            const char *reason)
+{
+    if (!action) {
+        return;
+    }
+    if (!action->request_pending && !action->in_progress) {
+        return;
+    }
+    if (action->abandoned) {
+        cap_lua_app_action_clear_locked(action);
+        return;
+    }
+    action->request_pending = false;
+    action->in_progress = false;
+    action->response_valid = true;
+    action->ok = false;
+    action->response_generation = action->generation;
+    snprintf(action->result, sizeof(action->result), "%s",
+             reason ? reason : "app job ended before completion");
+    xSemaphoreGive(action->done);
 }
 
 static void cap_lua_log_copy_into_ring(char *ring,
@@ -433,6 +485,12 @@ static void cap_lua_finish_job(cap_lua_job_ctx_t *ctx,
         }
         s_jobs[ctx->slot].finished_at = time(NULL);
         s_jobs[ctx->slot].task_handle = NULL;
+        cap_lua_app_action_slot_t *app_action = &s_app_actions[ctx->slot];
+        if (app_action->lock &&
+                xSemaphoreTake(app_action->lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+            cap_lua_app_action_abort_locked(app_action, "app job ended before action completed");
+            xSemaphoreGive(app_action->lock);
+        }
         if (summary && summary[0]) {
             free(s_jobs[ctx->slot].summary);
             s_jobs[ctx->slot].summary = strdup(summary);
@@ -509,6 +567,20 @@ esp_err_t cap_lua_async_init(void)
                 return ESP_ERR_NO_MEM;
             }
         }
+        cap_lua_app_action_slot_t *action = &s_app_actions[i];
+        if (!action->lock) {
+            action->lock = xSemaphoreCreateMutex();
+            if (!action->lock) {
+                return ESP_ERR_NO_MEM;
+            }
+        }
+        if (!action->done) {
+            action->done = xSemaphoreCreateBinary();
+            if (!action->done) {
+                return ESP_ERR_NO_MEM;
+            }
+        }
+        cap_lua_app_action_clear_locked(action);
     }
     memset(s_jobs, 0, sizeof(s_jobs));
     s_running_jobs = 0;
@@ -523,6 +595,210 @@ esp_err_t cap_lua_async_start(void)
     }
     s_runner_started = true;
     return ESP_OK;
+}
+
+static int cap_lua_find_job_by_id_locked(const char *job_id)
+{
+    if (!job_id || !job_id[0]) {
+        return -1;
+    }
+    for (int i = 0; i < CAP_LUA_ASYNC_MAX_JOBS; i++) {
+        if (s_jobs[i].used && strcmp(s_jobs[i].job_id, job_id) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool cap_lua_async_app_action_take(const char *job_id,
+                                   char *action,
+                                   size_t action_size,
+                                   char *args,
+                                   size_t args_size)
+{
+    bool taken = false;
+
+    if (!job_id || !job_id[0] || !s_job_lock) {
+        return false;
+    }
+    if (xSemaphoreTake(s_job_lock, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        return false;
+    }
+    int slot = cap_lua_find_job_by_id_locked(job_id);
+    if (slot < 0 || cap_lua_status_is_terminal(s_jobs[slot].status)) {
+        xSemaphoreGive(s_job_lock);
+        return false;
+    }
+    cap_lua_app_action_slot_t *app_action = &s_app_actions[slot];
+    if (app_action->lock &&
+            xSemaphoreTake(app_action->lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+        if (app_action->request_pending && !app_action->in_progress &&
+                !app_action->abandoned) {
+            if (action && action_size > 0) {
+                strlcpy(action, app_action->action, action_size);
+            }
+            if (args && args_size > 0) {
+                strlcpy(args, app_action->args, args_size);
+            }
+            app_action->request_pending = false;
+            app_action->in_progress = true;
+            taken = true;
+        } else if (app_action->abandoned) {
+            cap_lua_app_action_clear_locked(app_action);
+        }
+        xSemaphoreGive(app_action->lock);
+    }
+    xSemaphoreGive(s_job_lock);
+    return taken;
+}
+
+esp_err_t cap_lua_async_app_action_complete(const char *job_id,
+                                            bool ok,
+                                            const char *result)
+{
+    if (!job_id || !job_id[0] || !s_job_lock) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (xSemaphoreTake(s_job_lock, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    int slot = cap_lua_find_job_by_id_locked(job_id);
+    if (slot < 0) {
+        xSemaphoreGive(s_job_lock);
+        return ESP_ERR_NOT_FOUND;
+    }
+    esp_err_t err = ESP_ERR_INVALID_STATE;
+    cap_lua_app_action_slot_t *app_action = &s_app_actions[slot];
+    if (app_action->lock &&
+            xSemaphoreTake(app_action->lock, pdMS_TO_TICKS(100)) == pdTRUE) {
+        if (app_action->in_progress) {
+            app_action->in_progress = false;
+            if (app_action->abandoned) {
+                cap_lua_app_action_clear_locked(app_action);
+            } else {
+                app_action->ok = ok;
+                snprintf(app_action->result, sizeof(app_action->result), "%s",
+                         result ? result : "");
+                app_action->response_valid = true;
+                app_action->response_generation = app_action->generation;
+                xSemaphoreGive(app_action->done);
+            }
+            err = ESP_OK;
+        }
+        xSemaphoreGive(app_action->lock);
+    }
+    xSemaphoreGive(s_job_lock);
+    return err;
+}
+
+esp_err_t cap_lua_async_invoke_app_action(const char *job_name,
+                                          const char *action,
+                                          const char *args_json,
+                                          uint32_t timeout_ms,
+                                          char *output,
+                                          size_t output_size)
+{
+    if (!job_name || !job_name[0] || !action || !action[0]) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (strlen(action) >= CAP_LUA_APP_ACTION_MAX) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (args_json && strlen(args_json) >= CAP_LUA_APP_ARGS_MAX) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (!s_job_lock) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (timeout_ms == 0) {
+        timeout_ms = 3000;
+    }
+
+    if (xSemaphoreTake(s_job_lock, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    int slot = cap_lua_find_active_by_name_locked(job_name);
+    if (slot < 0) {
+        if (output && output_size > 0) {
+            snprintf(output, output_size, "App '%s' is not running", job_name);
+        }
+        xSemaphoreGive(s_job_lock);
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    cap_lua_app_action_slot_t *app_action = &s_app_actions[slot];
+    if (!app_action->lock ||
+            xSemaphoreTake(app_action->lock, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        xSemaphoreGive(s_job_lock);
+        return ESP_ERR_TIMEOUT;
+    }
+    if (app_action->request_pending || app_action->in_progress ||
+            app_action->response_valid) {
+        xSemaphoreGive(app_action->lock);
+        xSemaphoreGive(s_job_lock);
+        if (output && output_size > 0) {
+            snprintf(output, output_size, "App '%s' is busy with another action", job_name);
+        }
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    uint32_t generation = app_action->generation + 1;
+    if (generation == 0) {
+        generation = 1;
+    }
+    app_action->generation = generation;
+    xSemaphoreTake(app_action->done, 0);
+    app_action->ok = false;
+    app_action->abandoned = false;
+    app_action->response_valid = false;
+    app_action->response_generation = 0;
+    app_action->request_pending = true;
+    app_action->in_progress = false;
+    strlcpy(app_action->action, action, sizeof(app_action->action));
+    strlcpy(app_action->args, args_json ? args_json : "", sizeof(app_action->args));
+    app_action->result[0] = '\0';
+    xSemaphoreGive(app_action->lock);
+    xSemaphoreGive(s_job_lock);
+
+    bool got = xSemaphoreTake(app_action->done, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+
+    if (!app_action->lock ||
+            xSemaphoreTake(app_action->lock, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    if (app_action->generation != generation) {
+        xSemaphoreGive(app_action->lock);
+        if (output && output_size > 0) {
+            snprintf(output, output_size, "App action slot was reused");
+        }
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t err = ESP_OK;
+    if (app_action->response_valid &&
+            app_action->response_generation == generation) {
+        if (output && output_size > 0) {
+            snprintf(output, output_size, "%s", app_action->result);
+        }
+        if (!app_action->ok) {
+            err = ESP_ERR_INVALID_RESPONSE;
+        }
+    } else {
+        if (app_action->request_pending && !app_action->in_progress) {
+            app_action->request_pending = false;
+        }
+        if (app_action->in_progress) {
+            app_action->abandoned = true;
+        }
+        if (output && output_size > 0) {
+            snprintf(output, output_size, "App action '%s' did not respond within %" PRIu32 " ms",
+                     action, timeout_ms);
+        }
+        err = got ? ESP_ERR_INVALID_RESPONSE : ESP_ERR_TIMEOUT;
+    }
+    cap_lua_app_action_clear_locked(app_action);
+    xSemaphoreGive(app_action->lock);
+    return err;
 }
 
 esp_err_t cap_lua_async_register_job_event_cb(cap_lua_job_event_cb_t cb, void *user_ctx)

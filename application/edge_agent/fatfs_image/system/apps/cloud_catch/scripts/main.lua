@@ -2,6 +2,8 @@
 local display = require("display")
 local delay = require("delay")
 local audio = require("audio")
+local control_ok, control = pcall(require, "app_control")
+local json_ok, json = pcall(require, "json")
 
 local scr = display.open()
 local info = scr:info()
@@ -81,8 +83,81 @@ local function poll_touch()
     return nil
 end
 
+local function app_state()
+    if not json_ok then return "{}" end
+    return json.encode({
+        x = math.floor(bx),
+        y = math.floor(by),
+        size = bw,
+        score = score,
+        paused = paused,
+        over = over,
+        running = running,
+    })
+end
+
+local function hit_brick()
+    score = score + 1
+    beep(1300, 50)
+    vx = math.random(2, 5) * (math.random(0, 1) == 1 and 1 or -1)
+    vy = math.random(2, 5) * (math.random(0, 1) == 1 and 1 or -1)
+end
+
+local function app_tap(args)
+    local data = {}
+    if json_ok and type(args) == "string" and args ~= "" then
+        local ok, decoded = pcall(json.decode, args)
+        if ok and type(decoded) == "table" then data = decoded end
+    end
+    local x, y = tonumber(data.x), tonumber(data.y)
+    if not x or not y then
+        return json_ok and json.encode({ error = "args.x and args.y are required" }) or "{}"
+    end
+    if not paused and not over and
+            x > bx - HIT_PAD and x < bx + bw + HIT_PAD and
+            y > by - HIT_PAD and y < by + bh + HIT_PAD then
+        hit_brick()
+    end
+    return app_state()
+end
+
+local function app_catch()
+    if not paused and not over then
+        hit_brick()
+    end
+    return app_state()
+end
+
+local function app_pause()
+    if not over then
+        paused = not paused
+        beep(700, 60)
+    end
+    return app_state()
+end
+
+local function app_restart()
+    bx, by = W / 2, H / 2
+    vx, vy = STEP, math.max(2, STEP - 1)
+    score, paused, over, acc = 0, false, false, 1000
+    return app_state()
+end
+
+local function app_register_actions()
+    if not control_ok then return end
+    control.register({
+        state = app_state,
+        tap = app_tap,
+        catch = app_catch,
+        pause = app_pause,
+        restart = app_restart,
+    })
+end
+
 local ticker = delay.periodic(33)
+app_register_actions()
 while running do
+    if control_ok then pcall(control.process) end
     local x, y, e = poll_touch()
     if x and e == 0 and not paused and not over then
         if x > bx - HIT_PAD and x < bx + bw + HIT_PAD and y > by - HIT_PAD and y < by + bh + HIT_PAD then

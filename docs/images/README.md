@@ -1,25 +1,29 @@
 # README 截图目录
 
-屏幕画面优先用设备的 `GET /api/screen.jpg` 抓帧，不用拍照：翻到目标页面后抓一次，`q=80`、800×480，单张 20 KB 左右。
+屏幕画面优先用设备的 `GET /api/screen.jpg` 抓帧，不用拍照：翻到目标页面后抓一次，`q=80~90`、800×480，单张 17–100 KB。中控台顶栏 IP 与 Wi‑Fi 截图中的 SSID/IP 均已替换为示例。
 
 | 文件 | 内容 | 来源 |
 |---|---|---|
-| `home-screen.jpg` | 系统壳首页：时钟、联网状态、对话/Wi‑Fi/应用管理三卡 | 实机抓帧 |
-| `launcher.jpg` | Launcher 1/1：App Store、接方块、Dino、打地鼠、WiFi、Voice、Flappy Bird | 实机抓帧 |
-| `voice-app.jpg` | 对话页：一次真实回答 + SPEAKING 状态 | 实机抓帧（`q=60`） |
-| `wifi-app.jpg` | Wi‑Fi 插件：扫描结果、信号强度、加密方式 | 实机抓帧 |
-| `app-store.jpg` | App Store 设置页：服务器地址 `skills-lab.esp-claw.com`、缓存清理 | 实机抓帧 |
-| `screen-capture.jpg` | 「屏幕抓取（实机）」章节配图：首页 | 实机抓帧（`q=80`） |
-| `web-console.png` | 局域网中控台首页（状态卡片） | 浏览器截图 |
-| `web-console-status.png` | 中控台“系统状态”页，网络与存储信息 | 浏览器截图 |
+| `home-screen.jpg` | 系统壳首页：时钟、联网状态、对话/Wi‑Fi/应用管理三卡 | 实机抓帧（800×480） |
+| `launcher.jpg` | Launcher 1/1：App Store、接方块、打地鼠、Wi‑Fi、Voice、Flappy Bird、Dino，实际应用图标 | 实机抓帧（需手动下滑进入） |
+| `voice-app.jpg` | Voice App 首页：READY、TALK 按钮 | 实机抓帧（`q=90`） |
+| `wifi-app.jpg` | Wi‑Fi 插件：扫描结果、信号强度、加密方式 | 实机抓帧；SSID/IP 已替换为示例 |
+| `vision-thinking.jpg` | 识图会话：摄像头缩略图 + “我在想…” | 实机抓帧（摄像头识图会话） |
+| `vision-answer.jpg` | 识图会话：端侧返回场景描述 | 实机抓帧（摄像头识图会话） |
+| `ime-zh.png` | 中文拼音输入法：`你hao` 候选字与屏幕键盘 | 实机抓帧（800×480） |
+| `app-store.jpg` | App Store：缓存优先的在线目录，Balance Ball、Clock、Codex Usage 显示已安装/内置状态，底部“就绪” | 实机抓帧（`q=90`） |
+| `screen-capture.jpg` | 「屏幕抓取（实机）」章节配图：Voice App 首页 | 实机抓帧（`q=90`） |
+| `web-console.png` | 局域网中控台首页（系统状态页） | 浏览器截图（1280 宽） |
+| `web-console-status.png` | 中控台“系统状态”页，网络与存储信息 | 浏览器截图（1280 宽） |
 | `web-console-llm.png` | 中控台“LLM 设置”页：供应商预设、密钥掩码、模型与 Token | 浏览器截图（1280 宽） |
 | `web-console-voice.png` | 中控台“语音对话”页：ASR/TTS 开关与模型配置，密钥打码 | 浏览器截图（1280 宽） |
-| `web-console-capabilities.png` | 中控台“Capabilities 管理”页 | 浏览器截图 |
-| `web-console-skills.png` | 中控台“Lua 模块管理”页 | 浏览器截图 |
-| `web-console-files.png` | 中控台“文件管理”页 | 浏览器截图 |
-| `web-console-memory.png` | 中控台“记忆管理”页：灵魂与身份卡 Markdown 编辑 | 浏览器截图（1280 宽） |
-| `web-console-webim.png` | 中控台“在线聊天”页：一次真实 Web 会话问答 | 浏览器截图（1280 宽） |
-| `security-page.png` | 中控台“安全”页，HTTPS 状态条 + 改密码表单 | 浏览器截图 |
+| `web-console-capabilities.png` | 中控台“Capabilities 管理”页 | 浏览器截图（1280 宽） |
+| `web-console-skills.png` | 中控台“Lua 模块管理”页 | 浏览器截图（1280 宽） |
+| `web-console-files.png` | 中控台“文件管理”页 | 浏览器截图（1280 宽） |
+| `web-console-memory.png` | 中控台“记忆管理”页：长期记忆/灵魂/身份/用户信息编辑区（内容已隐去） | 浏览器截图（1280 宽） |
+| `web-console-webim.png` | 中控台“在线聊天”页：一次 Web 会话问答 | 浏览器截图（1280 宽） |
+| `web-console-apps.png` | 中控台“应用商店”页：27 个在线应用、分类/搜索/可试玩筛选与安装入口 | 浏览器截图（1280 CSS 宽） |
+| `security-page.png` | 中控台“安全”页，HTTPS 状态条 + 改密码表单 | 浏览器截图（1280 宽） |
 | `board-overview.png` | ESP32-S31-KORVO-1 正面实拍，屏幕亮起 | **仍为占位图**，需实拍替换 |
 | `provision-portal.png` | 手机连 `esp-claw-xxxx` 后自动弹出的配网页 | **仍为占位图**，需手机截图替换 |
 

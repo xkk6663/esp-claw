@@ -6,8 +6,13 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+
+#include "zlib.h"
 
 #include "esp_check.h"
+#include "esp_heap_caps.h"
 
 /* GB2312 pinyin dictionary from pet_companion; the full CJK font on SD
  * covers all 6763 candidates. The baked-in subset is only a boot fallback. */
@@ -17,9 +22,23 @@ extern const lv_pinyin_dict_t g_pinyin_dict_simp[];
 #define SYSTEM_UI_CHAT_MARGIN_MIN 14
 #define SYSTEM_UI_CHAT_MARGIN_MAX 28
 #define SYSTEM_UI_CHAT_MSG_GAP 8
-#define SYSTEM_UI_CHAT_BUBBLE_PCT 82
+#define SYSTEM_UI_CHAT_BUBBLE_PCT 100
+#define SYSTEM_UI_CHAT_EDGE_GAP 8
 #define SYSTEM_UI_CHAT_ACCENT 0x22D3EE
 #define SYSTEM_UI_CHAT_OK 0x34D399
+#define SYSTEM_UI_CAMERA_JPEG_PATH "/sdcard/camera.jpg"
+#define SYSTEM_UI_CAMERA_PATH "/sdcard/camera_preview.raw"
+#define SYSTEM_UI_GENERATED_IMAGE_SIGNAL "/sdcard/chat_generated_image.txt"
+#define SYSTEM_UI_GENERATED_PREVIEW_PATH "/sdcard/chat_generated_preview.raw"
+#define SYSTEM_UI_CAMERA_RAW_WIDTH 320
+#define SYSTEM_UI_CAMERA_RAW_HEIGHT 240
+#define SYSTEM_UI_CAMERA_RAW_BYTES ((size_t)SYSTEM_UI_CAMERA_RAW_WIDTH * SYSTEM_UI_CAMERA_RAW_HEIGHT * 2U)
+#define SYSTEM_UI_PHOTO_THUMB_W 224
+#define SYSTEM_UI_PHOTO_THUMB_H 168
+#define SYSTEM_UI_PHOTO_CARD_BOTTOM_GAP 110
+#define SYSTEM_UI_PHOTO_CARD_VISIBLE_MS 10000U
+#define SYSTEM_UI_PHOTO_POLL_TICKS 20U
+#define SYSTEM_UI_PHOTO_STABLE_POLLS 1U
 
 typedef struct {
     lv_obj_t *row;
@@ -29,7 +48,6 @@ typedef struct {
 static lv_obj_t *s_chat_stage;
 static lv_obj_t *s_chat_status;
 static lv_obj_t *s_chat_list;
-static lv_obj_t *s_chat_hint;
 static lv_obj_t *s_chat_input_root;
 static lv_obj_t *s_chat_input_ta;
 static lv_obj_t *s_chat_input_error;
@@ -59,20 +77,45 @@ static lv_obj_t *s_chat_stream_row;
 static lv_obj_t *s_chat_stream_label;
 static int s_chat_stream_role = -1;
 static int s_chat_voice_state;
+static lv_obj_t *s_chat_photo_card;
+static int32_t s_chat_photo_card_w = SYSTEM_UI_PHOTO_THUMB_W;
+static int32_t s_chat_photo_center_off;
+static lv_obj_t *s_chat_photo_img;
+static lv_obj_t *s_chat_photo_viewer;
+static lv_obj_t *s_chat_photo_viewer_img;
+static uint8_t *s_chat_photo_pixels;
+static lv_image_dsc_t s_chat_photo_dsc;
+static bool s_chat_photo_file_mode;
+static char s_chat_photo_file_src[256];
+static bool s_chat_photo_have_baseline;
+static time_t s_chat_photo_last_mtime;
+static long s_chat_photo_last_size;
+static time_t s_chat_photo_pending_mtime;
+static long s_chat_photo_pending_size;
+static uint32_t s_chat_photo_pending_count;
+static uint32_t s_chat_photo_poll_tick;
+static uint32_t s_chat_photo_shown_at;
+static lv_point_t s_chat_photo_press_point;
+static bool s_chat_photo_press_valid;
+static bool s_chat_photo_swiped;
+static long s_chat_gen_last_size;
+static time_t s_chat_gen_last_mtime;
+static bool s_chat_gen_have_baseline;
+static void system_ui_chat_photo_tick_locked(void);
 
 static const char *system_ui_chat_state_text(int state)
 {
     switch (state) {
     case 1:
-        return "我在听… 松开 MODE";
+        return "聆听";
     case 2:
-        return "让我想想…";
+        return "思考";
     case 3:
-        return "我在说…";
+        return "说话";
     case 4:
-        return "刚刚没听清，再说一次？";
+        return "没听清";
     default:
-        return "我在。按住 MODE 跟我说";
+        return "待机";
     }
 }
 
@@ -469,6 +512,783 @@ void system_ui_chat_update_stream_text_locked(int role, const char *text, bool f
     system_ui_chat_scroll_to_bottom_locked();
 }
 
+static bool system_ui_chat_photo_stat(long *size, time_t *mtime)
+{
+    struct stat st;
+    if (stat(SYSTEM_UI_CAMERA_PATH, &st) != 0 || !S_ISREG(st.st_mode)) {
+        return false;
+    }
+    *size = (long)st.st_size;
+    *mtime = st.st_mtime;
+    return true;
+}
+
+static bool system_ui_chat_photo_is_complete_raw(long size)
+{
+    /* The Lua capture publishes a fixed-size RGB565 buffer via rename. A
+     * complete file therefore has exactly this size; a truncated temp file
+     * never appears under the final name. */
+    return size == (long)SYSTEM_UI_CAMERA_RAW_BYTES;
+}
+
+static bool system_ui_chat_photo_load_raw_path_wh(const char *path, uint32_t width, uint32_t height)
+{
+    FILE *file = fopen(path, "rb");
+    uint8_t *pixels;
+    uint8_t *old_pixels;
+    size_t read_bytes;
+    size_t bytes = (size_t)width * height * 2U;
+
+    if (!file || width == 0 || height == 0) {
+        if (file) {
+            fclose(file);
+        }
+        return false;
+    }
+    pixels = heap_caps_malloc(bytes, MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
+    if (!pixels) {
+        fclose(file);
+        return false;
+    }
+    read_bytes = fread(pixels, 1, bytes, file);
+    fclose(file);
+    if (read_bytes != bytes) {
+        heap_caps_free(pixels);
+        return false;
+    }
+
+    /* Switch the image to the new buffer first; only then release the old
+     * buffer. Setting the source to NULL and freeing immediately can leave
+     * the renderer holding a pointer to the old pixels during the next
+     * refresh, which crashes on the second camera capture. */
+    old_pixels = s_chat_photo_pixels;
+    s_chat_photo_pixels = pixels;
+
+    memset(&s_chat_photo_dsc, 0, sizeof(s_chat_photo_dsc));
+    s_chat_photo_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    s_chat_photo_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+    s_chat_photo_dsc.header.w = width;
+    s_chat_photo_dsc.header.h = height;
+    s_chat_photo_dsc.header.stride = width * 2U;
+    s_chat_photo_dsc.data_size = bytes;
+    s_chat_photo_dsc.data = s_chat_photo_pixels;
+    if (s_chat_photo_img) {
+        lv_image_set_src(s_chat_photo_img, &s_chat_photo_dsc);
+    }
+    if (s_chat_photo_viewer_img && s_chat_photo_viewer &&
+        !lv_obj_has_flag(s_chat_photo_viewer, LV_OBJ_FLAG_HIDDEN)) {
+        lv_image_set_src(s_chat_photo_viewer_img, &s_chat_photo_dsc);
+    }
+    if (old_pixels) {
+        heap_caps_free(old_pixels);
+    }
+    s_chat_photo_file_mode = false;
+    return true;
+}
+
+static bool system_ui_chat_photo_load_raw_path(const char *path)
+{
+    return system_ui_chat_photo_load_raw_path_wh(path, SYSTEM_UI_CAMERA_RAW_WIDTH,
+                                                SYSTEM_UI_CAMERA_RAW_HEIGHT);
+}
+
+static bool system_ui_chat_generated_stat(long *size, time_t *mtime)
+{
+    struct stat st;
+    if (stat(SYSTEM_UI_GENERATED_IMAGE_SIGNAL, &st) != 0 || !S_ISREG(st.st_mode)) {
+        return false;
+    }
+    *size = (long)st.st_size;
+    *mtime = st.st_mtime;
+    return true;
+}
+
+static bool system_ui_chat_generated_read_path(char *out, size_t out_size)
+{
+    FILE *file = fopen(SYSTEM_UI_GENERATED_IMAGE_SIGNAL, "r");
+    size_t len;
+
+    if (!file) {
+        return false;
+    }
+    if (!fgets(out, (int)out_size, file)) {
+        fclose(file);
+        return false;
+    }
+    fclose(file);
+    len = strlen(out);
+    while (len > 0 && (out[len - 1] == '\n' || out[len - 1] == '\r')) {
+        out[--len] = '\0';
+    }
+    return len > 1 && out[0] == '/';
+}
+
+typedef struct {
+    z_stream zs;
+    FILE *file;
+    uint32_t width;
+    uint32_t height;
+    uint8_t bpp;
+    uint8_t color_type;
+    size_t rowbytes;
+    uint8_t *cur;
+    uint8_t *prev;
+    uint16_t *preview;
+    uint32_t preview_w;
+    uint32_t preview_h;
+    uint8_t palette[768];
+    uint16_t palette_colors;
+    uint32_t src_y;
+    uint32_t dst_y;
+    bool failed;
+} system_ui_png_stream_t;
+
+static uint32_t system_ui_png_be32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8) | p[3];
+}
+
+static uint8_t system_ui_png_paeth(uint8_t a, uint8_t b, uint8_t c)
+{
+    int p = (int)a + (int)b - (int)c;
+    int pa = p > a ? p - a : a - p;
+    int pb = p > b ? p - b : b - p;
+    int pc = p > c ? p - c : c - p;
+    if (pa <= pb && pa <= pc) {
+        return a;
+    }
+    return pb <= pc ? b : c;
+}
+
+static void system_ui_png_row(system_ui_png_stream_t *ctx)
+{
+    uint8_t *p = ctx->cur + 1;
+    uint8_t filter = ctx->cur[0];
+
+    for (size_t i = 0; i < ctx->rowbytes; i++) {
+        uint8_t left = i >= ctx->bpp ? p[i - ctx->bpp] : 0;
+        uint8_t up = ctx->prev[i];
+        uint8_t upleft = i >= ctx->bpp ? ctx->prev[i - ctx->bpp] : 0;
+        if (filter == 1) {
+            p[i] = (uint8_t)(p[i] + left);
+        } else if (filter == 2) {
+            p[i] = (uint8_t)(p[i] + up);
+        } else if (filter == 3) {
+            p[i] = (uint8_t)(p[i] + ((uint16_t)left + up) / 2U);
+        } else if (filter == 4) {
+            p[i] = (uint8_t)(p[i] + system_ui_png_paeth(left, up, upleft));
+        } else if (filter != 0) {
+            ctx->failed = true;
+            return;
+        }
+    }
+
+    while (ctx->dst_y < ctx->preview_h &&
+           (uint32_t)((uint64_t)ctx->dst_y * ctx->height / ctx->preview_h) == ctx->src_y) {
+        for (uint32_t x = 0; x < ctx->preview_w; x++) {
+            uint32_t sx = (uint32_t)((uint64_t)x * ctx->width / ctx->preview_w);
+            const uint8_t *px = p + (size_t)sx * ctx->bpp;
+            uint8_t r, g, b;
+            if (ctx->color_type == 3) {
+                uint8_t idx = px[0];
+                if (idx >= ctx->palette_colors) {
+                    r = g = b = 0;
+                } else {
+                    r = ctx->palette[idx * 3];
+                    g = ctx->palette[idx * 3 + 1];
+                    b = ctx->palette[idx * 3 + 2];
+                }
+            } else if (ctx->bpp >= 3) {
+                r = px[0];
+                g = px[1];
+                b = px[2];
+            } else {
+                r = g = b = px[0];
+            }
+            ctx->preview[ctx->dst_y * ctx->preview_w + x] =
+                (uint16_t)(((uint16_t)(r >> 3) << 11) |
+                           ((uint16_t)(g >> 2) << 5) |
+                           (uint16_t)(b >> 3));
+        }
+        ctx->dst_y++;
+    }
+    ctx->src_y++;
+    memcpy(ctx->prev, p, ctx->rowbytes);
+}
+
+static bool system_ui_chat_generated_make_preview(const char *path,
+                                                  uint32_t *out_w,
+                                                  uint32_t *out_h)
+{
+    FILE *file = NULL;
+    system_ui_png_stream_t ctx = {0};
+    uint8_t header[8];
+    uint8_t chunk[8];
+    uint8_t data[512];
+    char tmp_path[132];
+    bool ok = false;
+    size_t total = 0;
+
+    if (out_w) {
+        *out_w = 0;
+    }
+    if (out_h) {
+        *out_h = 0;
+    }
+    if (!path || path[0] != '/') {
+        return false;
+    }
+    file = fopen(path, "rb");
+    if (!file) {
+        ESP_LOGE(SYSTEM_UI_TAG, "generated preview open failed path=%s", path);
+        return false;
+    }
+    if (fread(header, 1, sizeof(header), file) != sizeof(header) ||
+        memcmp(header, "\x89PNG\r\n\x1a\n", 8) != 0) {
+        ESP_LOGE(SYSTEM_UI_TAG, "generated preview not png path=%s", path);
+        goto cleanup;
+    }
+
+    while (fread(chunk, 1, sizeof(chunk), file) == sizeof(chunk)) {
+        uint32_t len = system_ui_png_be32(chunk);
+        const uint8_t *type = chunk + 4;
+        if (len > 0x01000000U) {
+            break;
+        }
+        if (memcmp(type, "IHDR", 4) == 0) {
+            uint8_t ihdr[13];
+            if (len != sizeof(ihdr) || fread(ihdr, 1, sizeof(ihdr), file) != sizeof(ihdr)) {
+                break;
+            }
+            ctx.width = system_ui_png_be32(ihdr);
+            ctx.height = system_ui_png_be32(ihdr + 4);
+            uint8_t depth = ihdr[8];
+            ctx.color_type = ihdr[9];
+            if (ihdr[10] != 0 || ihdr[11] != 0 || ihdr[12] != 0 || depth != 8) {
+                ESP_LOGE(SYSTEM_UI_TAG, "generated preview unsupported depth=%u interlace=%u",
+                         depth, ihdr[12]);
+                goto cleanup;
+            }
+            if (ctx.color_type == 6) {
+                ctx.bpp = 4;
+            } else if (ctx.color_type == 2) {
+                ctx.bpp = 3;
+            } else if (ctx.color_type == 0) {
+                ctx.bpp = 1;
+            } else if (ctx.color_type == 4) {
+                ctx.bpp = 2;
+            } else if (ctx.color_type == 3) {
+                ctx.bpp = 1;
+            } else {
+                ESP_LOGE(SYSTEM_UI_TAG, "generated preview unsupported color=%u", ctx.color_type);
+                goto cleanup;
+            }
+            if (ctx.width == 0 || ctx.height == 0 || ctx.width > 2048 || ctx.height > 2048) {
+                goto cleanup;
+            }
+            if (ctx.width >= ctx.height) {
+                ctx.preview_w = SYSTEM_UI_CAMERA_RAW_WIDTH;
+                ctx.preview_h = (uint32_t)(((uint64_t)ctx.height * SYSTEM_UI_CAMERA_RAW_WIDTH +
+                                            ctx.width / 2U) / ctx.width);
+            } else {
+                ctx.preview_h = SYSTEM_UI_CAMERA_RAW_HEIGHT;
+                ctx.preview_w = (uint32_t)(((uint64_t)ctx.width * SYSTEM_UI_CAMERA_RAW_HEIGHT +
+                                            ctx.height / 2U) / ctx.height);
+            }
+            if (ctx.preview_w == 0 || ctx.preview_h == 0) {
+                goto cleanup;
+            }
+            ctx.rowbytes = (size_t)ctx.width * ctx.bpp;
+            ctx.cur = heap_caps_malloc(ctx.rowbytes + 1, MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
+            ctx.prev = heap_caps_calloc(1, ctx.rowbytes, MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
+            ctx.preview = heap_caps_malloc((size_t)ctx.preview_w * ctx.preview_h * 2U,
+                                           MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
+            if (!ctx.cur || !ctx.prev || !ctx.preview) {
+                ESP_LOGE(SYSTEM_UI_TAG, "generated preview alloc failed w=%lu h=%lu",
+                         (unsigned long)ctx.width, (unsigned long)ctx.height);
+                goto cleanup;
+            }
+            memset(&ctx.zs, 0, sizeof(ctx.zs));
+            if (inflateInit(&ctx.zs) != Z_OK) {
+                goto cleanup;
+            }
+            ctx.zs.next_out = ctx.cur;
+            ctx.zs.avail_out = ctx.rowbytes + 1;
+        } else if (memcmp(type, "PLTE", 4) == 0 && len <= sizeof(ctx.palette)) {
+            if (fread(ctx.palette, 1, len, file) != len) {
+                break;
+            }
+            ctx.palette_colors = (uint16_t)(len / 3U);
+        } else if (memcmp(type, "IDAT", 4) == 0) {
+            uint32_t remain = len;
+            while (remain > 0) {
+                uint32_t n = remain > sizeof(data) ? sizeof(data) : remain;
+                if (fread(data, 1, n, file) != n) {
+                    ctx.failed = true;
+                    break;
+                }
+                ctx.zs.next_in = data;
+                ctx.zs.avail_in = n;
+                while (ctx.zs.avail_in > 0 && !ctx.failed) {
+                    int ret = inflate(&ctx.zs, Z_NO_FLUSH);
+                    if (ctx.zs.avail_out == 0) {
+                        system_ui_png_row(&ctx);
+                        ctx.zs.next_out = ctx.cur;
+                        ctx.zs.avail_out = ctx.rowbytes + 1;
+                    }
+                    if (ret == Z_STREAM_END) {
+                        break;
+                    }
+                    if (ret != Z_OK && ret != Z_BUF_ERROR) {
+                        ESP_LOGE(SYSTEM_UI_TAG, "generated preview inflate err=%d", ret);
+                        ctx.failed = true;
+                        break;
+                    }
+                }
+                remain -= n;
+            }
+        } else {
+            if (len > 0 && fseek(file, (long)len, SEEK_CUR) != 0) {
+                break;
+            }
+        }
+        if (ctx.failed) {
+            break;
+        }
+        if (len > 0 && memcmp(type, "PLTE", 4) != 0) {
+            if (fseek(file, 4, SEEK_CUR) != 0) { /* CRC */
+                break;
+            }
+        } else {
+            fseek(file, 4, SEEK_CUR);
+        }
+        total += len;
+        if (memcmp(type, "IEND", 4) == 0) {
+            break;
+        }
+    }
+
+    if (!ctx.failed && ctx.zs.state && ctx.dst_y == ctx.preview_h) {
+        ok = true;
+        if (out_w) {
+            *out_w = ctx.preview_w;
+        }
+        if (out_h) {
+            *out_h = ctx.preview_h;
+        }
+    }
+    if (!ok) {
+        ESP_LOGE(SYSTEM_UI_TAG, "generated preview decode incomplete rows=%lu bytes=%lu",
+                 (unsigned long)ctx.dst_y, (unsigned long)total);
+        goto cleanup;
+    }
+
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", SYSTEM_UI_GENERATED_PREVIEW_PATH);
+    FILE *out = fopen(tmp_path, "wb");
+    if (out) {
+        size_t preview_bytes = (size_t)ctx.preview_w * ctx.preview_h * 2U;
+        ok = fwrite(ctx.preview, 1, preview_bytes, out) == preview_bytes;
+        fclose(out);
+        if (ok) {
+            remove(SYSTEM_UI_GENERATED_PREVIEW_PATH);
+            if (rename(tmp_path, SYSTEM_UI_GENERATED_PREVIEW_PATH) != 0) {
+                remove(tmp_path);
+                ok = false;
+            }
+        } else {
+            remove(tmp_path);
+        }
+    } else {
+        ok = false;
+    }
+    if (!ok) {
+        ESP_LOGE(SYSTEM_UI_TAG, "generated preview write failed tmp=%s", tmp_path);
+    }
+
+cleanup:
+    if (ctx.zs.state) {
+        inflateEnd(&ctx.zs);
+    }
+    heap_caps_free(ctx.cur);
+    heap_caps_free(ctx.prev);
+    heap_caps_free(ctx.preview);
+    if (file) {
+        fclose(file);
+    }
+    return ok;
+}
+
+static void system_ui_chat_photo_fit_card(uint32_t width, uint32_t height)
+{
+    int32_t card_w = SYSTEM_UI_PHOTO_THUMB_W;
+    if (width > 0 && height > 0) {
+        card_w = (int32_t)(((uint64_t)SYSTEM_UI_PHOTO_THUMB_H * width) / height);
+        if (card_w > SYSTEM_UI_PHOTO_THUMB_W) {
+            card_w = SYSTEM_UI_PHOTO_THUMB_W;
+        }
+        if (card_w < 1) {
+            card_w = 1;
+        }
+    }
+    s_chat_photo_card_w = card_w;
+    if (s_chat_photo_card) {
+        lv_obj_set_size(s_chat_photo_card, card_w, SYSTEM_UI_PHOTO_THUMB_H);
+        lv_obj_align(s_chat_photo_card, LV_ALIGN_BOTTOM_MID,
+                     s_chat_photo_center_off, -SYSTEM_UI_PHOTO_CARD_BOTTOM_GAP);
+    }
+}
+
+static void system_ui_chat_generated_show_locked(const char *path)
+{
+    uint32_t preview_w = 0;
+    uint32_t preview_h = 0;
+
+    if (!s_chat_photo_card || !s_chat_photo_img || !path || path[0] != '/') {
+        return;
+    }
+
+    if (system_ui_chat_generated_make_preview(path, &preview_w, &preview_h) &&
+        system_ui_chat_photo_load_raw_path_wh(SYSTEM_UI_GENERATED_PREVIEW_PATH,
+                                              preview_w, preview_h)) {
+        system_ui_chat_photo_fit_card(preview_w, preview_h);
+        lv_obj_clear_flag(s_chat_photo_card, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_chat_photo_card);
+        s_chat_photo_shown_at = lv_tick_get();
+        if (s_chat_photo_viewer && !lv_obj_has_flag(s_chat_photo_viewer, LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_move_foreground(s_chat_photo_viewer);
+        }
+        return;
+    }
+
+    if (strlen(path) + 3 > sizeof(s_chat_photo_file_src)) {
+        return;
+    }
+    system_ui_chat_photo_fit_card(0, 0);
+    snprintf(s_chat_photo_file_src, sizeof(s_chat_photo_file_src), "A:%s", path);
+    s_chat_photo_file_mode = true;
+    lv_image_set_src(s_chat_photo_img, s_chat_photo_file_src);
+    if (s_chat_photo_viewer_img && s_chat_photo_viewer &&
+        !lv_obj_has_flag(s_chat_photo_viewer, LV_OBJ_FLAG_HIDDEN)) {
+        lv_image_set_src(s_chat_photo_viewer_img, s_chat_photo_file_src);
+    }
+    lv_obj_clear_flag(s_chat_photo_card, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_chat_photo_card);
+    s_chat_photo_shown_at = lv_tick_get();
+}
+
+static void system_ui_chat_generated_poll_locked(void)
+{
+    long size = 0;
+    time_t mtime = 0;
+    char path[256];
+
+    if (!system_ui_chat_generated_stat(&size, &mtime)) {
+        return;
+    }
+    if (!s_chat_gen_have_baseline) {
+        s_chat_gen_last_size = size;
+        s_chat_gen_last_mtime = mtime;
+        s_chat_gen_have_baseline = true;
+        return;
+    }
+    if (size == s_chat_gen_last_size && mtime == s_chat_gen_last_mtime) {
+        return;
+    }
+    ESP_LOGI(SYSTEM_UI_TAG, "generated signal changed size=%ld mtime=%ld", size, (long)mtime);
+    if (!system_ui_chat_generated_read_path(path, sizeof(path))) {
+        return;
+    }
+    s_chat_gen_last_size = size;
+    s_chat_gen_last_mtime = mtime;
+    system_ui_chat_generated_show_locked(path);
+}
+
+static void system_ui_chat_photo_prime_locked(void)
+{
+    s_chat_photo_last_size = 0;
+    s_chat_photo_last_mtime = 0;
+    s_chat_photo_pending_size = 0;
+    s_chat_photo_pending_mtime = 0;
+    s_chat_photo_pending_count = 0;
+    (void)system_ui_chat_photo_stat(&s_chat_photo_last_size, &s_chat_photo_last_mtime);
+    s_chat_photo_have_baseline = true;
+    s_chat_gen_last_size = 0;
+    s_chat_gen_last_mtime = 0;
+    s_chat_gen_have_baseline = false;
+    (void)system_ui_chat_generated_stat(&s_chat_gen_last_size, &s_chat_gen_last_mtime);
+    s_chat_gen_have_baseline = true;
+}
+
+static void system_ui_chat_photo_show_locked(long size)
+{
+    (void)size;
+    if (!s_chat_photo_card) {
+        return;
+    }
+    if (!system_ui_chat_photo_load_raw_path(SYSTEM_UI_CAMERA_PATH)) {
+        return;
+    }
+    system_ui_chat_photo_fit_card(SYSTEM_UI_CAMERA_RAW_WIDTH, SYSTEM_UI_CAMERA_RAW_HEIGHT);
+
+    lv_obj_clear_flag(s_chat_photo_card, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_chat_photo_card);
+    s_chat_photo_shown_at = lv_tick_get();
+    if (s_chat_photo_viewer && !lv_obj_has_flag(s_chat_photo_viewer, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_move_foreground(s_chat_photo_viewer);
+    }
+}
+
+static void system_ui_chat_photo_poll_locked(void)
+{
+    long size = 0;
+    time_t mtime = 0;
+    if (!system_ui_chat_photo_stat(&size, &mtime)) {
+        s_chat_photo_pending_size = 0;
+        s_chat_photo_pending_mtime = 0;
+        s_chat_photo_pending_count = 0;
+        return;
+    }
+    if (!s_chat_photo_have_baseline) {
+        s_chat_photo_last_size = size;
+        s_chat_photo_last_mtime = mtime;
+        s_chat_photo_have_baseline = true;
+        return;
+    }
+    if (size == s_chat_photo_last_size && mtime == s_chat_photo_last_mtime) {
+        s_chat_photo_pending_size = 0;
+        s_chat_photo_pending_mtime = 0;
+        s_chat_photo_pending_count = 0;
+        return;
+    }
+    if (size <= 0) {
+        s_chat_photo_pending_size = 0;
+        s_chat_photo_pending_mtime = 0;
+        s_chat_photo_pending_count = 0;
+        return;
+    }
+
+    /* A camera capture writes a complete JPEG first; require the same size and
+     * mtime across consecutive polls before handing the path to LVGL. Loading
+     * a partially written JPEG can fault inside the decoder. */
+    if (size != s_chat_photo_pending_size || mtime != s_chat_photo_pending_mtime) {
+        s_chat_photo_pending_size = size;
+        s_chat_photo_pending_mtime = mtime;
+        s_chat_photo_pending_count = 0;
+        return;
+    }
+    if (s_chat_photo_pending_count < SYSTEM_UI_PHOTO_STABLE_POLLS) {
+        s_chat_photo_pending_count++;
+        return;
+    }
+    if (!system_ui_chat_photo_is_complete_raw(size)) {
+        s_chat_photo_pending_count = 0;
+        return;
+    }
+
+    s_chat_photo_last_size = size;
+    s_chat_photo_last_mtime = mtime;
+    s_chat_photo_pending_size = 0;
+    s_chat_photo_pending_mtime = 0;
+    s_chat_photo_pending_count = 0;
+    system_ui_chat_photo_show_locked(size);
+}
+
+static void system_ui_chat_photo_tick_locked(void)
+{
+    s_chat_photo_poll_tick++;
+    if (s_chat_photo_poll_tick >= SYSTEM_UI_PHOTO_POLL_TICKS) {
+        s_chat_photo_poll_tick = 0;
+        system_ui_chat_photo_poll_locked();
+        system_ui_chat_generated_poll_locked();
+    }
+
+    if (s_chat_photo_card && !lv_obj_has_flag(s_chat_photo_card, LV_OBJ_FLAG_HIDDEN) &&
+        lv_tick_elaps(s_chat_photo_shown_at) >= SYSTEM_UI_PHOTO_CARD_VISIBLE_MS) {
+        ESP_LOGI(SYSTEM_UI_TAG, "chat photo auto hide elapsed=%lu",
+                 (unsigned long)lv_tick_elaps(s_chat_photo_shown_at));
+        lv_obj_add_flag(s_chat_photo_card, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void system_ui_chat_photo_viewer_open_locked(void)
+{
+    if (!s_chat_photo_viewer || !s_chat_photo_viewer_img) {
+        return;
+    }
+    if (s_chat_photo_file_mode) {
+        lv_image_set_src(s_chat_photo_viewer_img, s_chat_photo_file_src);
+    } else if (s_chat_photo_pixels) {
+        lv_image_set_src(s_chat_photo_viewer_img, &s_chat_photo_dsc);
+    } else {
+        return;
+    }
+    lv_obj_remove_flag(s_chat_photo_viewer, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_chat_photo_viewer);
+}
+
+static void system_ui_chat_photo_viewer_close_locked(void)
+{
+    if (!s_chat_photo_viewer) {
+        return;
+    }
+    lv_obj_add_flag(s_chat_photo_viewer, LV_OBJ_FLAG_HIDDEN);
+    if (s_chat_photo_card &&
+        lv_tick_elaps(s_chat_photo_shown_at) < SYSTEM_UI_PHOTO_CARD_VISIBLE_MS) {
+        lv_obj_remove_flag(s_chat_photo_card, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(s_chat_photo_card);
+    }
+}
+
+static void system_ui_chat_photo_viewer_cb(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) {
+        system_ui_chat_photo_viewer_close_locked();
+    }
+}
+
+static void system_ui_chat_photo_img_cb(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) {
+        return;
+    }
+    if (s_chat_photo_swiped) {
+        s_chat_photo_swiped = false;
+        return;
+    }
+    if (s_chat_photo_viewer && !lv_obj_has_flag(s_chat_photo_viewer, LV_OBJ_FLAG_HIDDEN)) {
+        system_ui_chat_photo_viewer_close_locked();
+    } else {
+        system_ui_chat_photo_viewer_open_locked();
+    }
+}
+
+static void system_ui_chat_photo_hide_locked(void)
+{
+    if (s_chat_photo_card) {
+        lv_obj_add_flag(s_chat_photo_card, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_chat_photo_viewer) {
+        lv_obj_add_flag(s_chat_photo_viewer, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void system_ui_chat_photo_press_cb(lv_event_t *event)
+{
+    lv_event_code_t code = lv_event_get_code(event);
+    lv_indev_t *indev = lv_indev_active();
+
+    if (code == LV_EVENT_PRESSED) {
+        s_chat_photo_press_valid = indev != NULL;
+        s_chat_photo_swiped = false;
+        if (indev) {
+            lv_indev_get_point(indev, &s_chat_photo_press_point);
+        }
+        return;
+    }
+    if (!s_chat_photo_press_valid || !indev) {
+        return;
+    }
+    if (code == LV_EVENT_PRESSING && !s_chat_photo_swiped) {
+        lv_point_t point = {0};
+        lv_indev_get_point(indev, &point);
+        if (s_chat_photo_press_point.x - point.x >= 45) {
+            s_chat_photo_swiped = true;
+            ESP_LOGI(SYSTEM_UI_TAG, "chat photo swiped left");
+            system_ui_chat_photo_hide_locked();
+        }
+    } else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) {
+        s_chat_photo_press_valid = false;
+    }
+}
+
+static void system_ui_chat_photo_gesture_cb(lv_event_t *event)
+{
+    lv_indev_t *indev;
+
+    if (lv_event_get_code(event) != LV_EVENT_GESTURE) {
+        return;
+    }
+    indev = lv_indev_active();
+    if (indev == NULL || lv_indev_get_gesture_dir(indev) != LV_DIR_LEFT) {
+        return;
+    }
+    if (s_chat_photo_card) {
+        lv_obj_add_flag(s_chat_photo_card, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_chat_photo_viewer) {
+        lv_obj_add_flag(s_chat_photo_viewer, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void system_ui_chat_photo_create_locked(lv_obj_t *tile, int32_t stage_w, int32_t stage_x)
+{
+    s_chat_photo_card_w = SYSTEM_UI_PHOTO_THUMB_W;
+    s_chat_photo_card = lv_obj_create(tile);
+    if (!s_chat_photo_card) {
+        return;
+    }
+
+    lv_obj_set_size(s_chat_photo_card, s_chat_photo_card_w, SYSTEM_UI_PHOTO_THUMB_H);
+    lv_obj_set_style_radius(s_chat_photo_card, 0, 0);
+    lv_obj_set_style_bg_opa(s_chat_photo_card, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_chat_photo_card, 0, 0);
+    lv_obj_set_style_pad_all(s_chat_photo_card, 0, 0);
+    lv_obj_clear_flag(s_chat_photo_card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(s_chat_photo_card, LV_OBJ_FLAG_CLICKABLE);
+    /* Keep the thumbnail centered on the emoji's horizontal axis; the card
+     * width follows the source aspect ratio, so anchor by mid rather than
+     * by the left edge. */
+    int32_t card_center_x = stage_x + stage_w / 2;
+    int32_t parent_center_x = lv_obj_get_width(tile) / 2;
+    s_chat_photo_center_off = card_center_x - parent_center_x;
+    lv_obj_align(s_chat_photo_card, LV_ALIGN_BOTTOM_MID,
+                 s_chat_photo_center_off, -SYSTEM_UI_PHOTO_CARD_BOTTOM_GAP);
+    lv_obj_add_flag(s_chat_photo_card, LV_OBJ_FLAG_HIDDEN);
+
+    s_chat_photo_img = lv_image_create(s_chat_photo_card);
+    if (s_chat_photo_img) {
+        lv_obj_set_size(s_chat_photo_img, LV_PCT(100), LV_PCT(100));
+        lv_obj_align(s_chat_photo_img, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_set_style_radius(s_chat_photo_img, 10, 0);
+        lv_obj_set_style_clip_corner(s_chat_photo_img, true, 0);
+        lv_obj_set_style_bg_color(s_chat_photo_img, system_ui_color(SYSTEM_UI_COLOR_LINE), 0);
+        lv_obj_set_style_bg_opa(s_chat_photo_img, LV_OPA_COVER, 0);
+        lv_image_set_inner_align(s_chat_photo_img, LV_IMAGE_ALIGN_CONTAIN);
+        lv_obj_add_flag(s_chat_photo_img, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(s_chat_photo_img, system_ui_chat_photo_img_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_add_event_cb(s_chat_photo_img, system_ui_chat_photo_press_cb, LV_EVENT_PRESSED, NULL);
+        lv_obj_add_event_cb(s_chat_photo_img, system_ui_chat_photo_press_cb, LV_EVENT_PRESSING, NULL);
+        lv_obj_add_event_cb(s_chat_photo_img, system_ui_chat_photo_press_cb, LV_EVENT_RELEASED, NULL);
+        lv_obj_add_event_cb(s_chat_photo_img, system_ui_chat_photo_press_cb, LV_EVENT_PRESS_LOST, NULL);
+        lv_obj_add_event_cb(s_chat_photo_img, system_ui_chat_photo_gesture_cb, LV_EVENT_GESTURE, NULL);
+    }
+
+    s_chat_photo_viewer = lv_obj_create(tile);
+    if (s_chat_photo_viewer) {
+        lv_obj_set_size(s_chat_photo_viewer, LV_PCT(100), LV_PCT(100));
+        lv_obj_align(s_chat_photo_viewer, LV_ALIGN_CENTER, 0, 0);
+        lv_obj_set_style_radius(s_chat_photo_viewer, 0, 0);
+        lv_obj_set_style_bg_color(s_chat_photo_viewer, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_bg_opa(s_chat_photo_viewer, LV_OPA_90, 0);
+        lv_obj_set_style_border_width(s_chat_photo_viewer, 0, 0);
+        lv_obj_set_style_pad_all(s_chat_photo_viewer, 0, 0);
+        lv_obj_clear_flag(s_chat_photo_viewer, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(s_chat_photo_viewer, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(s_chat_photo_viewer, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_event_cb(s_chat_photo_viewer, system_ui_chat_photo_viewer_cb,
+                            LV_EVENT_CLICKED, NULL);
+
+        s_chat_photo_viewer_img = lv_image_create(s_chat_photo_viewer);
+        if (s_chat_photo_viewer_img) {
+            lv_obj_set_size(s_chat_photo_viewer_img, LV_PCT(100), LV_PCT(100));
+            lv_obj_align(s_chat_photo_viewer_img, LV_ALIGN_CENTER, 0, 0);
+            lv_obj_clear_flag(s_chat_photo_viewer_img, LV_OBJ_FLAG_CLICKABLE);
+            lv_image_set_inner_align(s_chat_photo_viewer_img, LV_IMAGE_ALIGN_CONTAIN);
+        }
+    }
+}
+
 static void system_ui_chat_anim_timer_cb(lv_timer_t *timer)
 {
     (void)timer;
@@ -478,6 +1298,7 @@ static void system_ui_chat_anim_timer_cb(lv_timer_t *timer)
     s_chat_anim_tick++;
     system_ui_chat_thinking_tick_locked();
     system_ui_chat_typing_tick_locked();
+    system_ui_chat_photo_tick_locked();
 }
 
 static void system_ui_chat_input_close_locked(void);
@@ -827,10 +1648,6 @@ void system_ui_chat_set_state_locked(int state)
         lv_obj_set_style_text_color(s_chat_status,
                                     system_ui_color(system_ui_chat_state_color(visual_state)), 0);
     }
-    if (s_chat_hint) {
-        lv_obj_set_style_text_color(s_chat_hint,
-                                    system_ui_color(state == 4 ? 0xF87171 : SYSTEM_UI_COLOR_FAINT), 0);
-    }
 
     if (state == 1) {
         system_ui_chat_thinking_end_locked();
@@ -896,11 +1713,19 @@ esp_err_t system_ui_chat_create_locked(lv_obj_t *tile)
     lv_obj_set_style_text_color(title, system_ui_color(SYSTEM_UI_COLOR_TEXT), 0);
     system_ui_apply_font(title);
     lv_obj_align(title, LV_ALIGN_TOP_LEFT, margin, header_y);
+    lv_obj_update_layout(tile);
+
+    s_chat_status = lv_label_create(tile);
+    ESP_RETURN_ON_FALSE(s_chat_status != NULL, ESP_ERR_NO_MEM, SYSTEM_UI_TAG, "create chat status failed");
+    lv_label_set_text(s_chat_status, system_ui_chat_state_text(0));
+    lv_obj_set_style_text_color(s_chat_status, system_ui_color(system_ui_chat_state_color(0)), 0);
+    system_ui_apply_font(s_chat_status);
+    lv_obj_align_to(s_chat_status, title, LV_ALIGN_OUT_RIGHT_MID, 10, 0);
 
     int32_t stage_w = system_ui_clamp_i32(width * 29 / 100, 180, 250);
     int32_t stage_x = margin;
     int32_t stage_y = header_y + 44;
-    int32_t stage_h = height - stage_y - 46;
+    int32_t stage_h = height - stage_y - SYSTEM_UI_CHAT_EDGE_GAP;
     if (stage_h < 120) {
         stage_h = 120;
     }
@@ -914,18 +1739,7 @@ esp_err_t system_ui_chat_create_locked(lv_obj_t *tile)
     lv_obj_set_style_pad_all(s_chat_stage, 0, 0);
     lv_obj_clear_flag(s_chat_stage, LV_OBJ_FLAG_SCROLLABLE);
 
-    s_chat_status = lv_label_create(s_chat_stage);
-    ESP_RETURN_ON_FALSE(s_chat_status != NULL, ESP_ERR_NO_MEM, SYSTEM_UI_TAG, "create chat status failed");
-    lv_obj_set_width(s_chat_status, stage_w);
-    lv_obj_set_height(s_chat_status, LV_SIZE_CONTENT);
-    lv_label_set_long_mode(s_chat_status, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_color(s_chat_status, system_ui_color(SYSTEM_UI_COLOR_MUTED), 0);
-    lv_obj_set_style_text_align(s_chat_status, LV_TEXT_ALIGN_CENTER, 0);
-    system_ui_apply_font(s_chat_status);
     uint16_t emoji_scale = (uint16_t)system_ui_clamp_i32((stage_w - 12) * 256 / 200, 180, 288);
-    int32_t avatar_h = (int32_t)(104 * emoji_scale / 256);
-    int32_t status_y = 8 + avatar_h + 12;
-    lv_obj_align(s_chat_status, LV_ALIGN_TOP_MID, 0, status_y);
 
     lv_obj_t *input = lv_obj_create(tile);
     ESP_RETURN_ON_FALSE(input != NULL, ESP_ERR_NO_MEM, SYSTEM_UI_TAG, "create chat input failed");
@@ -1019,11 +1833,11 @@ esp_err_t system_ui_chat_create_locked(lv_obj_t *tile)
     (void)system_ui_emoji_create_locked(s_chat_stage, 8, emoji_scale);
 
     int32_t chat_x = stage_x + stage_w + 10;
-    int32_t chat_w = width - chat_x - margin;
+    int32_t chat_w = width - chat_x - SYSTEM_UI_CHAT_EDGE_GAP;
     int32_t chat_h = stage_h;
     if (chat_w < 120) {
         chat_x = stage_x + stage_w + 6;
-        chat_w = width - chat_x - margin;
+        chat_w = width - chat_x - SYSTEM_UI_CHAT_EDGE_GAP;
     }
 
     s_chat_list = lv_obj_create(tile);
@@ -1043,15 +1857,10 @@ esp_err_t system_ui_chat_create_locked(lv_obj_t *tile)
     s_chat_anim_timer = lv_timer_create(system_ui_chat_anim_timer_cb, 50, NULL);
     s_chat_anim_tick = 0;
 
-    s_chat_hint = lv_label_create(tile);
-    ESP_RETURN_ON_FALSE(s_chat_hint != NULL, ESP_ERR_NO_MEM, SYSTEM_UI_TAG, "create chat hint failed");
-    lv_obj_set_width(s_chat_hint, width - margin * 2);
-    lv_label_set_long_mode(s_chat_hint, LV_LABEL_LONG_DOT);
-    lv_label_set_text(s_chat_hint, "MODE 按住说话；SET 收起；输入支持拼音");
-    lv_obj_set_style_text_color(s_chat_hint, system_ui_color(SYSTEM_UI_COLOR_FAINT), 0);
-    lv_obj_set_style_text_align(s_chat_hint, LV_TEXT_ALIGN_CENTER, 0);
-    system_ui_apply_font(s_chat_hint);
-    lv_obj_align(s_chat_hint, LV_ALIGN_BOTTOM_MID, 0, -10);
+    /* Transient camera preview: it lives on the left stage, never in the
+     * message list, and hides itself after a few seconds. */
+    system_ui_chat_photo_create_locked(tile, stage_w, stage_x);
+    system_ui_chat_photo_prime_locked();
 
     system_ui_chat_set_state_locked(0);
     system_ui_chat_add_bubble_locked(1, "我在。按住 MODE 跟我说，或者点“输入”打字。");
@@ -1069,7 +1878,6 @@ void system_ui_chat_delete_locked(void)
     s_chat_stage = NULL;
     s_chat_status = NULL;
     s_chat_list = NULL;
-    s_chat_hint = NULL;
     s_chat_tts_btn = NULL;
     s_chat_tts_label = NULL;
     s_chat_input_root = NULL;
@@ -1088,6 +1896,23 @@ void system_ui_chat_delete_locked(void)
     s_chat_stream_label = NULL;
     s_chat_stream_role = -1;
     s_chat_voice_state = 0;
+    s_chat_photo_card = NULL;
+    s_chat_photo_img = NULL;
+    s_chat_photo_viewer = NULL;
+    s_chat_photo_viewer_img = NULL;
+    s_chat_photo_file_mode = false;
+    s_chat_photo_file_src[0] = '\0';
+    s_chat_photo_have_baseline = false;
+    s_chat_photo_last_mtime = 0;
+    s_chat_photo_last_size = 0;
+    s_chat_photo_pending_mtime = 0;
+    s_chat_photo_pending_size = 0;
+    s_chat_photo_pending_count = 0;
+    s_chat_photo_poll_tick = 0;
+    s_chat_photo_shown_at = 0;
+    s_chat_gen_last_size = 0;
+    s_chat_gen_last_mtime = 0;
+    s_chat_gen_have_baseline = false;
 }
 
 esp_err_t system_ui_chat_add_text(int role, const char *text)

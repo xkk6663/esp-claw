@@ -57,6 +57,7 @@ set(http_server_srcs
     "http_server_status_api.c"
     "http_server_screen_api.c"
     "http_server_files_api.c"
+    "http_server_appstore_api.c"
     "http_server_wechat_api.c"
     "http_server_webim_api.c"
     "http_server_webim_sessions.c"
@@ -67,6 +68,8 @@ set(http_server_srcs
 set(http_server_requires
     app_config
     app_claw
+    app_registry
+    claw_cap
     display_service
     esp_driver_jpeg
     esp_http_server

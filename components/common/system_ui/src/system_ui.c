@@ -29,7 +29,7 @@ static display_service_touch_observer_handle_t s_touch_observer_handle;
 #define SYSTEM_UI_EDGE_SWIPE_EDGE_PX 32
 #define SYSTEM_UI_EDGE_SWIPE_TRIGGER_PX 56
 #define SYSTEM_UI_EDGE_SWIPE_VERTICAL_TOL_PX 56
-#define SYSTEM_UI_EVENT_TASK_STACK 6144
+#define SYSTEM_UI_EVENT_TASK_STACK 12288
 #define SYSTEM_UI_EVENT_TASK_PRIO 4
 
 static int32_t system_ui_abs_i32(int32_t value)

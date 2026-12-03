@@ -43,16 +43,23 @@ if(CONFIG_APP_CLAW_ENABLE_CLI)
     list(APPEND app_claw_srcs "app_claw_cli.c")
 endif()
 
+set(app_claw_requires
+    claw_hw_registry
+    claw_ui_ext
+    audio_hub
+    freertos
+)
+if(CONFIG_APP_CLAW_CAP_UI)
+    list(APPEND app_claw_requires cap_ui)
+endif()
+
 idf_component_register(
     SRCS
         ${app_claw_srcs}
     INCLUDE_DIRS
         "include"
     REQUIRES
-        claw_hw_registry
-        claw_ui_ext
-        audio_hub
-        freertos
+        ${app_claw_requires}
     PRIV_REQUIRES
         cap_wifi_control
         console

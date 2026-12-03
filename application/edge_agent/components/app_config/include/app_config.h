@@ -40,6 +40,18 @@ typedef struct {
     char llm_supports_tools[8];
     char llm_supports_vision[8];
     char llm_image_remote_url_only[8];
+    char image_vision_mode[16];
+    char image_vision_api_key[APP_CONFIG_STR_LEN];
+    char image_vision_base_url[APP_CONFIG_STR_LEN];
+    char image_vision_model[64];
+    char image_vision_timeout_ms[16];
+    char image_vision_max_tokens[16];
+    char image_gen_enabled[8];
+    char image_gen_api_key[APP_CONFIG_STR_LEN];
+    char image_gen_base_url[APP_CONFIG_STR_LEN];
+    char image_gen_model[64];
+    char image_gen_size[16];
+    char image_gen_timeout_ms[16];
     char qq_app_id[32];
     char qq_app_secret[APP_CONFIG_STR_LEN];
     char qq_msg_type[8];

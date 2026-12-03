@@ -24,6 +24,18 @@ export type AppConfig = {
   llm_supports_tools: string;
   llm_supports_vision: string;
   llm_image_remote_url_only: string;
+  image_vision_mode: string;
+  image_vision_api_key: string;
+  image_vision_base_url: string;
+  image_vision_model: string;
+  image_vision_timeout_ms: string;
+  image_vision_max_tokens: string;
+  image_gen_enabled: string;
+  image_gen_api_key: string;
+  image_gen_base_url: string;
+  image_gen_model: string;
+  image_gen_size: string;
+  image_gen_timeout_ms: string;
   qq_app_id: string;
   qq_app_secret: string;
   qq_msg_type: string;
@@ -62,6 +74,7 @@ export type AppConfig = {
 export type ConfigGroup =
   | 'wifi'
   | 'llm'
+  | 'image'
   | 'im'
   | 'search'
   | 'asr'
@@ -87,6 +100,20 @@ export const GROUP_FIELDS: Record<ConfigGroup, (keyof AppConfig)[]> = {
     'llm_supports_tools',
     'llm_supports_vision',
     'llm_image_remote_url_only',
+  ],
+  image: [
+    'image_vision_mode',
+    'image_vision_api_key',
+    'image_vision_base_url',
+    'image_vision_model',
+    'image_vision_timeout_ms',
+    'image_vision_max_tokens',
+    'image_gen_enabled',
+    'image_gen_api_key',
+    'image_gen_base_url',
+    'image_gen_model',
+    'image_gen_size',
+    'image_gen_timeout_ms',
   ],
   im: [
     'qq_app_id',
@@ -137,6 +164,8 @@ export const SECRET_CONFIG_FIELDS: readonly (keyof AppConfig)[] = [
   'search_bocha_key',
   'asr_api_key',
   'tts_api_key',
+  'image_vision_api_key',
+  'image_gen_api_key',
 ];
 
 /** Build a partial-write patch containing only keys whose values differ
@@ -569,4 +598,95 @@ export function sendWebimMessage(session: string, messageId: string, text: strin
     body: JSON.stringify({ session, client_message_id: messageId, text, files }),
     signal: AbortSignal.timeout(15000),
   }, 'Could not send message');
+}
+
+export type AppCatalogEntry = {
+  id: string;
+  key?: string;
+  kind?: string;
+  title?: string;
+  name?: string;
+  description?: string;
+  author?: string;
+  icon?: string;
+  readme?: string;
+  simulator?: boolean;
+  featured?: boolean;
+  totalSize?: number;
+  files?: string[];
+  packagePath?: string;
+  metadata?: {
+    category?: string[];
+    tags?: string[];
+    peripherals?: string[];
+  };
+};
+
+export type InstalledApp = {
+  id: string;
+  name?: string;
+  entry?: string;
+  builtin: boolean;
+  installed: boolean;
+  visible: boolean;
+  order: number;
+  icon_url?: string;
+};
+
+export type AppInstallStatus = {
+  ok?: boolean;
+  job: string;
+  status: 'queued' | 'running' | 'done' | 'failed' | 'timeout' | 'stopped' | string;
+  error?: string;
+  result?: Record<string, unknown>;
+};
+
+export function fetchAppCatalog(refresh = false) {
+  return request<AppCatalogEntry[]>(
+    `/api/appstore/catalog${refresh ? '?refresh=1' : ''}`,
+    { signal: AbortSignal.timeout(25000) },
+    'Could not load the online App catalog',
+  );
+}
+
+export function fetchInstalledApps() {
+  return request<{ items: InstalledApp[] }>(
+    '/api/apps',
+    { signal: AbortSignal.timeout(10000) },
+    'Could not load installed apps',
+  );
+}
+
+export function startAppInstall(id: string, size: number) {
+  return request<{ ok: boolean; id: string; job: string }>(
+    '/api/appstore/install',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, size }),
+      signal: AbortSignal.timeout(15000),
+    },
+    'Could not start the app installer',
+  );
+}
+
+export function fetchAppInstallStatus(job: string) {
+  return request<AppInstallStatus>(
+    `/api/appstore/install/status?job=${encodeURIComponent(job)}`,
+    { signal: AbortSignal.timeout(10000) },
+    'Could not read installer status',
+  );
+}
+
+export function removeApp(id: string) {
+  return request<{ ok: boolean; id: string }>(
+    '/api/apps/remove',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+      signal: AbortSignal.timeout(10000),
+    },
+    'Could not remove the app',
+  );
 }

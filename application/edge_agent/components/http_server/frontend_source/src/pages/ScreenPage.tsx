@@ -15,12 +15,16 @@ export const ScreenPage: Component = () => {
   const [nonce, setNonce] = createSignal(Date.now());
   const [failed, setFailed] = createSignal(false);
   const [capturedAt, setCapturedAt] = createSignal<Date | null>(null);
+  const [capturing, setCapturing] = createSignal(false);
 
   const src = () => `/api/screen.jpg?q=${quality()}&t=${nonce()}`;
 
   const refresh = () => {
+    if (capturing()) return;
+    const next = Date.now();
     setFailed(false);
-    setNonce(Date.now());
+    setCapturing(true);
+    setNonce(next === nonce() ? next + 1 : next);
   };
 
   createEffect(() => {
@@ -36,8 +40,8 @@ export const ScreenPage: Component = () => {
         description={t('screenSubtitle') as string}
         actions={
           <>
-            <Button size="sm" variant="secondary" onClick={refresh}>
-              {t('screenRefresh')}
+            <Button size="sm" variant="secondary" onClick={refresh} disabled={capturing()}>
+              {capturing() ? t('screenCapturing') : t('screenRefresh')}
             </Button>
             <Button
               size="sm"
@@ -91,9 +95,13 @@ export const ScreenPage: Component = () => {
               class="w-full h-auto rounded-[var(--radius-sm)]"
               onLoad={() => {
                 setFailed(false);
+                setCapturing(false);
                 setCapturedAt(new Date());
               }}
-              onError={() => setFailed(true)}
+              onError={() => {
+                setCapturing(false);
+                setFailed(true);
+              }}
             />
           </Show>
         </div>

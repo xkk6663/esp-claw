@@ -883,6 +883,21 @@ static void app_claw_fill_core_config(const app_claw_config_t *config, claw_core
     core_config->supports_tools = app_claw_bool_is_true(config->llm_supports_tools);
     core_config->supports_vision = app_claw_bool_is_true(config->llm_supports_vision);
     core_config->image_remote_url_only = app_claw_bool_is_true(config->llm_image_remote_url_only);
+    core_config->image_vision_mode = config->image_vision_mode;
+    core_config->image_vision_api_key = config->image_vision_api_key;
+    core_config->image_vision_base_url = config->image_vision_base_url;
+    core_config->image_vision_model = config->image_vision_model;
+    core_config->image_vision_timeout_ms =
+        (uint32_t)strtoul(config->image_vision_timeout_ms, NULL, 10);
+    core_config->image_vision_max_tokens =
+        (uint32_t)strtoul(config->image_vision_max_tokens, NULL, 10);
+    core_config->image_gen_enabled = app_claw_bool_is_true(config->image_gen_enabled);
+    core_config->image_gen_api_key = config->image_gen_api_key;
+    core_config->image_gen_base_url = config->image_gen_base_url;
+    core_config->image_gen_model = config->image_gen_model;
+    core_config->image_gen_size = config->image_gen_size;
+    core_config->image_gen_timeout_ms =
+        (uint32_t)strtoul(config->image_gen_timeout_ms, NULL, 10);
     core_config->instance_id = 0;
     core_config->system_prompt = s_system_prompt[0] ? s_system_prompt : APP_SYSTEM_PROMPT;
 #if CONFIG_APP_CLAW_CAP_MEMORY

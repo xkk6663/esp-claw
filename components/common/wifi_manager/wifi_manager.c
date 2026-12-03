@@ -305,6 +305,20 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base, int32_t e
     if (event_base == WIFI_EVENT) {
         switch (event_id) {
         case WIFI_EVENT_STA_START:
+            /*
+             * ESP-IDF enables modem sleep by default. On some APs that turns
+             * into multi-hundred-ms ping latency and packet loss, which in
+             * turn makes the HTTPS console look like it "randomly disconnects".
+             * The device is USB powered, so prefer link stability over sleep.
+             */
+            {
+                esp_err_t ps_err = esp_wifi_set_ps(WIFI_PS_NONE);
+                if (ps_err != ESP_OK) {
+                    ESP_LOGW(TAG, "Failed to disable Wi-Fi power save: %s", esp_err_to_name(ps_err));
+                } else {
+                    ESP_LOGI(TAG, "Wi-Fi power save disabled (WIFI_PS_NONE)");
+                }
+            }
             if (s_sta_configured) {
                 ESP_LOGI(TAG, "STA start: ssid_len=%u auth_threshold=%s mode=%s",
                          (unsigned)strlen(s_config.sta_ssid),

@@ -18,6 +18,11 @@
 
 static const char *TAG = "http_server";
 #define HTTP_SERVER_TASK_STACK_SIZE 16384
+/* HTTPD reserves three sockets per server. Keep the portal small and leave
+ * enough client slots for a browser's parallel TLS connections plus the
+ * App Store worker and agent HTTP requests. */
+#define HTTP_SERVER_PLAIN_SOCKETS 4
+#define HTTP_SERVER_SECURE_SOCKETS 13
 
 static http_server_ctx_t s_ctx;
 
@@ -152,6 +157,7 @@ static esp_err_t http_server_register_all_routes(httpd_handle_t server)
     ESP_RETURN_ON_ERROR(http_server_register_status_routes(server), TAG, "Failed to register status routes");
     ESP_RETURN_ON_ERROR(http_server_register_screen_routes(server), TAG, "Failed to register screen routes");
     ESP_RETURN_ON_ERROR(http_server_register_files_routes(server), TAG, "Failed to register files routes");
+    ESP_RETURN_ON_ERROR(http_server_register_appstore_routes(server), TAG, "Failed to register App Store routes");
 #if CONFIG_APP_CLAW_LUA_MODULE_HTTP_SERVER
     ESP_RETURN_ON_ERROR(http_server_register_lua_app_routes(server), TAG, "Failed to register Lua app routes");
 #endif
@@ -187,7 +193,7 @@ esp_err_t http_server_start(void)
     plain_config.ctrl_port = HTTP_SERVER_CTRL_PORT;
     plain_config.max_uri_handlers = 8;
     plain_config.stack_size = HTTP_SERVER_TASK_STACK_SIZE;
-    plain_config.max_open_sockets = 12;
+    plain_config.max_open_sockets = HTTP_SERVER_PLAIN_SOCKETS;
     plain_config.lru_purge_enable = true;
     plain_config.task_caps = task_caps;
     plain_config.close_fn = http_server_close_fn;
@@ -231,7 +237,7 @@ esp_err_t http_server_enable_https(void)
     ssl_config.httpd.ctrl_port = HTTP_SERVER_CTRL_PORT + 1;
     ssl_config.httpd.max_uri_handlers = 48;
     ssl_config.httpd.stack_size = HTTP_SERVER_TASK_STACK_SIZE;
-    ssl_config.httpd.max_open_sockets = 12;
+    ssl_config.httpd.max_open_sockets = HTTP_SERVER_SECURE_SOCKETS;
     ssl_config.httpd.lru_purge_enable = true;
     ssl_config.httpd.task_caps = task_caps;
     ssl_config.httpd.close_fn = http_server_close_fn;

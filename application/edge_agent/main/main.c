@@ -161,6 +161,24 @@ static void main_copy_claw_to_app_config(const app_claw_config_t *src, app_confi
     strlcpy(dst->llm_image_remote_url_only,
             src->llm_image_remote_url_only,
             sizeof(dst->llm_image_remote_url_only));
+    strlcpy(dst->image_vision_mode, src->image_vision_mode, sizeof(dst->image_vision_mode));
+    strlcpy(dst->image_vision_api_key, src->image_vision_api_key, sizeof(dst->image_vision_api_key));
+    strlcpy(dst->image_vision_base_url,
+            src->image_vision_base_url,
+            sizeof(dst->image_vision_base_url));
+    strlcpy(dst->image_vision_model, src->image_vision_model, sizeof(dst->image_vision_model));
+    strlcpy(dst->image_vision_timeout_ms,
+            src->image_vision_timeout_ms,
+            sizeof(dst->image_vision_timeout_ms));
+    strlcpy(dst->image_vision_max_tokens,
+            src->image_vision_max_tokens,
+            sizeof(dst->image_vision_max_tokens));
+    strlcpy(dst->image_gen_enabled, src->image_gen_enabled, sizeof(dst->image_gen_enabled));
+    strlcpy(dst->image_gen_api_key, src->image_gen_api_key, sizeof(dst->image_gen_api_key));
+    strlcpy(dst->image_gen_base_url, src->image_gen_base_url, sizeof(dst->image_gen_base_url));
+    strlcpy(dst->image_gen_model, src->image_gen_model, sizeof(dst->image_gen_model));
+    strlcpy(dst->image_gen_size, src->image_gen_size, sizeof(dst->image_gen_size));
+    strlcpy(dst->image_gen_timeout_ms, src->image_gen_timeout_ms, sizeof(dst->image_gen_timeout_ms));
 }
 
 static esp_err_t main_save_claw_config(const app_claw_config_t *config, void *user_ctx)

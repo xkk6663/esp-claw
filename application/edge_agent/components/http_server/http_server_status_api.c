@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "http_server_priv.h"
+#include "esp_system.h"
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -28,6 +29,7 @@ static esp_err_t status_handler(httpd_req_t *req)
     http_server_json_add_string(root, "ap_ssid", status.ap_ssid);
     http_server_json_add_string(root, "ap_ip", status.ap_ip);
     http_server_json_add_string(root, "wifi_mode", status.wifi_mode);
+    cJSON_AddNumberToObject(root, "reset_reason", (int)esp_reset_reason());
     return http_server_send_json_response(req, root);
 }
 

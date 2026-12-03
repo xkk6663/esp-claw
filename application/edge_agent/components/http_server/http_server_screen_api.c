@@ -11,6 +11,7 @@
 #include "display_service.h"
 #include "driver/jpeg_encode.h"
 #include "esp_log.h"
+#include "freertos/task.h"
 #include "lvgl.h"
 
 static const char *TAG = "http_screen";
@@ -86,9 +87,17 @@ static esp_err_t screen_jpeg_handler(httpd_req_t *req)
                                    SCREEN_JPEG_MIN_QUALITY, SCREEN_JPEG_MAX_QUALITY);
     int reverse = screen_query_int(req, "swap", 0, 0, 1);
 
-    lv_draw_buf_t *snapshot = display_service_capture_rgb565();
+    lv_draw_buf_t *snapshot = NULL;
+    /* A display app becomes capturable only after its first present(). A short
+     * retry covers the launch window without making normal failures feel slow. */
+    for (int attempt = 0; attempt < 3 && snapshot == NULL; ++attempt) {
+        if (attempt != 0) {
+            vTaskDelay(pdMS_TO_TICKS(150));
+        }
+        snapshot = display_service_capture_rgb565();
+    }
     if (snapshot == NULL) {
-        ESP_LOGW(TAG, "no LVGL frame available (display stopped or a RAW session owns the panel)");
+        ESP_LOGW(TAG, "no screen frame available (display stopped, no RAW frame presented, or capture busy)");
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
                                    "screen capture unavailable");
     }

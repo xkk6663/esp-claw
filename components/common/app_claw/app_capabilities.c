@@ -41,6 +41,9 @@
 #include "cap_app_mgr.h"
 #include "cap_lua.h"
 #endif
+#if CONFIG_APP_CLAW_CAP_UI
+#include "cap_ui.h"
+#endif
 #if CONFIG_APP_CLAW_CAP_MCP_CLIENT
 #include "cap_mcp_client.h"
 #endif
@@ -631,6 +634,16 @@ static esp_err_t app_cap_register_lua(const app_claw_config_t *config,
 }
 #endif
 
+#if CONFIG_APP_CLAW_CAP_UI
+static esp_err_t app_cap_register_ui(const app_claw_config_t *config,
+                                     const app_claw_storage_paths_t *paths)
+{
+    (void)config;
+    (void)paths;
+    return cap_ui_register_group();
+}
+#endif
+
 #if CONFIG_APP_CLAW_CAP_MCP_CLIENT
 static esp_err_t app_cap_register_mcp_client(const app_claw_config_t *config,
                                              const app_claw_storage_paths_t *paths)
@@ -793,6 +806,9 @@ static const app_capability_group_entry_t s_capability_group_entries[] = {
 #if CONFIG_APP_CLAW_CAP_LUA
     { "cap_lua", "Lua", "Register Lua cap", true, app_cap_prepare_lua, app_cap_register_lua },
 #endif
+#if CONFIG_APP_CLAW_CAP_UI
+    { "cap_ui", "UI Control", "Register device UI control cap", true, NULL, app_cap_register_ui },
+#endif
 #if CONFIG_APP_CLAW_CAP_MCP_CLIENT
     { "cap_mcp_client", "MCP Client", "Register MCP client cap", false, NULL, app_cap_register_mcp_client },
 #endif
@@ -809,7 +825,7 @@ static const app_capability_group_entry_t s_capability_group_entries[] = {
     { "claw_memory", "Memory", "Register claw_memory group", true, NULL, app_cap_register_memory },
 #endif
 #if CONFIG_APP_CLAW_CAP_LLM_INSPECT
-    { "cap_llm_inspect", "LLM Inspect", "Register LLM inspect cap", true, NULL, app_cap_register_llm_inspect },
+    { "cap_llm_inspect", "Image & LLM Inspect", "Register image and LLM inspect caps", true, NULL, app_cap_register_llm_inspect },
 #endif
 #if CONFIG_APP_CLAW_CAP_HTTP_REQUEST
     { "cap_http_request", "HTTP Request", "Register HTTP request cap", true, app_cap_prepare_http_request, app_cap_register_http_request },
@@ -853,6 +869,9 @@ static const app_capability_group_info_t s_capability_group_infos[] = {
 #if CONFIG_APP_CLAW_CAP_LUA
     { "cap_lua", "Lua", true },
 #endif
+#if CONFIG_APP_CLAW_CAP_UI
+    { "cap_ui", "UI Control", true },
+#endif
 #if CONFIG_APP_CLAW_CAP_MCP_CLIENT
     { "cap_mcp_client", "MCP Client", false },
 #endif
@@ -869,7 +888,7 @@ static const app_capability_group_info_t s_capability_group_infos[] = {
     { "claw_memory", "Memory", true },
 #endif
 #if CONFIG_APP_CLAW_CAP_LLM_INSPECT
-    { "cap_llm_inspect", "LLM Inspect", false },
+    { "cap_llm_inspect", "Image & LLM Inspect", false },
 #endif
 #if CONFIG_APP_CLAW_CAP_HTTP_REQUEST
     { "cap_http_request", "HTTP Request", false },

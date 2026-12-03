@@ -1,7 +1,7 @@
 ---
 {
   "name": "lua_package_authoring",
-  "description": "Author or update Lua scripts bundled in an explicitly requested runtime Skill or launcher App; use with the owning creator, not for running existing packages or adding native firmware capabilities.",
+  "description": "Author or update Lua scripts bundled in an explicitly requested runtime Skill or launcher App; use with the owning creator and read device_capability_map first, not for running existing packages or adding native firmware capabilities.",
   "metadata": {
     "cap_groups": [
       "cap_files",
@@ -20,11 +20,12 @@ Lua can only compose modules and capabilities already compiled into the device. 
 ## Authoring Flow
 
 1. Use the package kind, id, and absolute target directory resolved by the owning creator.
-2. Activate `builtin_lua_modules` and read the documentation for every module the implementation will import.
-3. Read a nearby bundled test only when it provides a relevant API or resource-lifecycle example.
-4. Write the smallest complete set of scripts. A package may own one or more scripts; do not force unrelated actions into one file.
-5. Read the completed files back and verify imports, documented APIs, arguments, package-local paths, cleanup, and expected output.
-6. Return control to the owning creator for package verification and publication.
+2. Activate `device_capability_map` and check the compiled Lua module list, unavailable modules, board inventory, and registered capability groups. Only modules on the compiled list are available; anything else must be reported as a firmware limitation.
+3. Activate `builtin_lua_modules` and read the documentation for every module the implementation will import.
+4. Read a nearby bundled test only when it provides a relevant API or resource-lifecycle example.
+5. Write the smallest complete set of scripts. A package may own one or more scripts; do not force unrelated actions into one file.
+6. Read the completed files back and verify imports, documented APIs, arguments, package-local paths, cleanup, and expected output.
+7. Return control to the owning creator for package verification and publication.
 
 Do not infer undocumented functions from module names or test code from a different module.
 

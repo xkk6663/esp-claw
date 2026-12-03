@@ -9,6 +9,8 @@ local dly = require("delay")
 local sys = require("system")
 
 local button_ok, button = pcall(require, "button")
+local control_ok, control = pcall(require, "app_control")
+local json_ok, json = pcall(require, "json")
 
 local a = type(args) == "table" and args or {}
 
@@ -303,6 +305,40 @@ local function reset()
     obs = {}
     scroll_px, next_spawn, speed, anim_t = 0, 160, SCROLL_V0, 0
     score, over = 0, false
+end
+
+local function app_state()
+    if not json_ok then return "{}" end
+    return json.encode({
+        score = score,
+        best = best,
+        over = over,
+        on_ground = on_ground,
+        y = math.floor(dino_y or 0),
+        speed = speed,
+    })
+end
+
+local function app_jump()
+    if not over and on_ground then
+        dino_vy = JUMP_V
+        on_ground = false
+    end
+    return app_state()
+end
+
+local function app_restart()
+    reset()
+    return app_state()
+end
+
+local function app_register_actions()
+    if not control_ok then return end
+    control.register({
+        state = app_state,
+        jump = app_jump,
+        restart = app_restart,
+    })
 end
 
 local function consume_touch_press()
@@ -641,6 +677,7 @@ end
 if not init_input() then return end
 init_decor()
 reset()
+app_register_actions()
 print(string.format(
     "[dino] ready %dx%d input=%s preset=%s color=%s scale=%.2f run_ms=%d",
     W, H, table.concat(input_sources, "+"), str_arg("preset", "classic"), COLOR_NAME, SCALE, RUN_MS
@@ -650,6 +687,7 @@ local t0, last = sys.millis(), sys.millis()
 local ok2, err2 = xpcall(function()
     while true do
         if RUN_MS > 0 and (sys.millis() - t0) >= RUN_MS then break end
+        if control_ok then pcall(control.process) end
         local now = sys.millis()
         local dt = now - last
         if dt < 0 then dt = 0 end
