@@ -13,6 +13,9 @@ tools/font_full/.build/
 logs/
 serial_cli.log
 
+# Local acceptance raw frames / intermediate captures
+artifacts/acceptance-*/
+
 # Legacy SC-only font, superseded by esp-claw-cjk-regular.ttf. Kept locally
 # for old SD cards, but not distributed (7 MB, fully covered by the new font).
 assets/fonts/NotoSansSC-CJK.ttf
